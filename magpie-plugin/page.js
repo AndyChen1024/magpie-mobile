@@ -1,9 +1,25 @@
 (async () => {
-  await magpie.ready;
+  const message = document.querySelector('#message');
+  const retry = document.querySelector('#retry');
+  retry.addEventListener('click', () => location.reload());
+
+  function showError() {
+    message.textContent = '暂时无法打开连接手机。如果重试后仍无法打开，请在「插件」里停用再启用「连接手机」。';
+    retry.hidden = false;
+  }
+
+  // WebKit can leave this document visible if navigation to the service fails.
+  const timeout = setTimeout(showError, 10000);
   try {
-    const options = await magpie.options.get();
-    location.replace(magpie.service || `http://127.0.0.1:${Number(options?.port) || 18647}/`);
+    await magpie.ready;
+    let service = magpie.service;
+    if (!service && retry.hidden) {
+      const options = await magpie.options.get();
+      service = `http://127.0.0.1:${Number(options?.port) || 18647}/`;
+    }
+    if (retry.hidden) location.replace(service);
   } catch {
-    document.querySelector('#message').textContent = '无法打开连接手机，请重新打开插件页面。';
+    clearTimeout(timeout);
+    showError();
   }
 })();

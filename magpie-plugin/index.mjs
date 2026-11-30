@@ -1,11 +1,34 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import qrcode from 'qrcode-generator';
 import { readJson, sendJson } from './host.mjs';
 import { macCompanion } from './launch-agent.mjs';
 
 const defaultPort = 18647;
+const portRetryDelays = [100, 200, 400, 800, 1600, 3200];
+
+function listenOnLoopback(server, port) {
+  return new Promise((resolve, reject) => {
+    function onError(error) {
+      server.off('listening', onListening);
+      reject(error);
+    }
+    function onListening() {
+      server.off('error', onError);
+      resolve();
+    }
+    server.once('error', onError);
+    server.once('listening', onListening);
+    try {
+      server.listen(port, '127.0.0.1');
+    } catch (error) {
+      server.off('error', onError);
+      onError(error);
+    }
+  });
+}
 
 function callCompanion(socketPath, action, id, allowUsage) {
   return new Promise((resolve, reject) => {
@@ -102,10 +125,17 @@ export async function PageService(_input, options) {
   });
   server.headersTimeout = 5000;
   server.requestTimeout = 5000;
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', resolve);
-  });
+  // During a Magpie update, the outgoing process can still own the page port.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await listenOnLoopback(server, port);
+      break;
+    } catch (error) {
+      const retryDelay = portRetryDelays[attempt];
+      if (error.code !== 'EADDRINUSE' || retryDelay === undefined) throw error;
+      await delay(retryDelay);
+    }
+  }
   try {
     companion.publishUsageGateway(process.env.MAGPIE_ADDR);
   } catch (error) {
