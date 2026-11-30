@@ -4,7 +4,7 @@
 
 ## 安装和打开
 
-打开 Mac 的 Magpie「插件 → 发现」，搜索「连接手机」或 `magpie-connect-phone`。也可在「添加插件」中输入 `github:AndyChen1024/magpie-connect-phone`。安装后按下方第 3 步配对。[Mac 插件发布仓库](https://github.com/AndyChen1024/magpie-connect-phone)
+打开 Mac 的 Magpie「插件 → 发现」，搜索「连接手机」或 `magpie-connect-phone`。也可在「添加插件」中输入 `github:AndyChen1024/magpie-connect-phone`。安装后按下方第 3 步配对。GitHub Topic 发现的条目会显示「未审核」。[Mac 插件发布仓库](https://github.com/AndyChen1024/magpie-connect-phone) · [Magpie 发布与上架说明](https://usemagpie.ai/docs/zh/plugins#publish)
 
 如果曾从 `github:AndyChen1024/magpie-mobile` 安装，请在旧插件页关闭后台连接，移除旧条目，再添加新地址并重新开启。继续使用同一个 Magpie 数据目录可沿用设备授权。
 
@@ -27,6 +27,12 @@
 4. 停用前在插件页面点击「关闭后台连接」，再到 Magpie「插件」停用或移除。后台任务由用户的 macOS LaunchAgent 管理，关闭窗口或退出 Magpie 后继续运行。关闭后台任务后会保留设备列表，重新开启后可以继续使用原授权。若已经移除了插件，可用原目录重装并关闭后台任务。
 
 第一次开启后台连接会注册一个用户级 LaunchAgent。它使用此版本 Magpie 运行插件所用的 Bun，插件目录或 Bun 路径改变后可关闭再开启以更新任务。桌面管理页面默认使用 `127.0.0.1:18647`。如有端口冲突，退出当前隔离实例后通过 `magpie plugin options <本地插件路径> '{"port":18657}'` 设置空闲端口。授权与主机密钥位于 `magpie data` 所示文件目录的 `connect-phone/` 中，目录权限为 `0700`，文件权限为 `0600`。
+
+## 发布包与推荐目录
+
+在 `magpie-plugin/` 运行 `npm ci --ignore-scripts` 和 `npm run package`，再运行 `npm pack ./dist --dry-run` 核对 npm 包内容。生成的归档包含插件运行文件、README 和许可证，Bun 安装插件时按清单获取依赖。直接安装本地 `dist/` 时可使用其中自带的依赖。
+
+在 npm 发布 `magpie-connect-phone` 后，可向 `magpie-community/plugins` 提交推荐条目。条目使用同一包名，类型为 `page`。[Magpie 发布与上架说明](https://usemagpie.ai/docs/zh/plugins#publish) · [推荐条目草稿](../docs/research/magpie-plugin-discovery.md#推荐目录)
 
 ## 本地复现
 
