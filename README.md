@@ -53,6 +53,7 @@ The engineering guides listed below are in Simplified Chinese.
 | [Mobile architecture](docs/architecture.md) | System boundaries, native app structure, shared components, and the flow of usage data |
 | [Mobile UI design](docs/mobile-ui.md) | Navigation, screen layouts, usage details, and wireframes for remote sessions |
 | [Git and release workflow](docs/git-workflow.md) | Upstream Magpie practices, integration on main, platform checks, and releases |
+| [Magpie plugin discovery](docs/research/magpie-plugin-discovery.md) | How to make Connect Phone searchable and installable from Discover |
 | [Engineering principles (discussion draft)](docs/CONSTITUTION.md) | Shared responsibilities, API permissions, and acceptance criteria |
 | [Working agreements for coding agents](AGENTS.md) | Repository conventions, verification, and collaboration |
 
@@ -67,6 +68,8 @@ In the commit body, list the affected platforms and describe what you tested. If
 On the same LAN, the phone reads usage directly from the Magpie HTTPS gateway without a relay. Development builds can pair through a test relay and read the Mac's name. Scanning a QR code to connect directly to the Mac service over home Wi-Fi is still a design goal. [Mac plugin and local setup](magpie-plugin/README.md)
 
 For remote sessions, the project plans to operate a Paseo Relay. It will forward end-to-end encrypted messages between the phone and the host, where the agent runs. Clients can know the relay address. The Mac checks each device's authorization separately. A complete pairing code contains a one-time authorization ticket, so share it only with the device you intend to pair. [Paseo Relay project](https://github.com/getpaseo/paseo-relay)
+
+See the comparison with T3 Code, the proposed cross-network setup, and the physical-device checks. [Cross-network relay research (Simplified Chinese)](docs/research/cross-network-relay.md)
 
 ## License
 

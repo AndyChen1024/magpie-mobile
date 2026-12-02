@@ -13,7 +13,7 @@
 
 **发现页的发布来源为 `AndyChen1024/magpie-connect-phone`。** 在 Mac 的 Magpie 打开「插件 → 发现」，搜索「连接手机」或 `magpie-connect-phone`。目录刷新前也可在「添加插件」中输入 `github:AndyChen1024/magpie-connect-phone`。安装后从侧栏打开「连接手机」。[Mac 插件发布仓库](https://github.com/AndyChen1024/magpie-connect-phone)
 
-从旧的 `github:AndyChen1024/magpie-mobile` 添加过插件时，在旧插件页关闭后台连接、移除旧条目，再添加新地址并开启后台连接。沿用同一个 Magpie 数据目录时，设备授权保留在数据目录中。完成手机配对仍需两端可达的中继。[插件使用说明](../../magpie-plugin/README.md#安装和打开)
+从旧的 `github:AndyChen1024/magpie-mobile` 添加过插件时，在旧插件页关闭后台连接、移除旧条目，再添加新地址并开启后台连接。沿用同一个 Magpie 数据目录时，设备授权保留在数据目录中。完成手机配对仍需两端可达的中继。[插件使用说明](../../magpie-plugin/README.md#安装和打开) · [跨网中继调研](cross-network-relay.md)
 
 ## 源码与分发
 
@@ -35,7 +35,7 @@ Android、iOS、共享层和插件在 `magpie-mobile` 一起开发。GitHub 类�
 
 ## 推荐目录
 
-Magpie `0.1.5141` 的 GitHub 发现缓存已记录 `github:AndyChen1024/magpie-connect-phone`，分类是 `page`，当时版本为 `0.1.1-alpha.1`。GitHub Topic 发现的条目会显示「未审核」。推荐目录的收录由 Magpie 维护者处理。[Magpie 发布与上架说明](https://usemagpie.ai/docs/zh/plugins#publish) · [推荐目录](https://github.com/magpie-community/plugins/blob/main/registry.json)
+Magpie `0.1.5141` 的 GitHub 发现缓存已记录 `github:AndyChen1024/magpie-connect-phone`，分类是 `page`，当时版本为 `0.1.1-alpha.1`。GitHub Topic 发现的条目会显示「未审核」。同日核对的正式推荐目录和本机推荐目录缓存均无该包。推荐目录的收录由 Magpie 维护者处理。[Magpie 发布与上架说明](https://usemagpie.ai/docs/zh/plugins#publish) · [推荐目录](https://github.com/magpie-community/plugins/blob/main/registry.json)
 
 沿用独立发布仓库，按官方文档准备 npm 包和第三方推荐条目。npm 清单的 `repository` 指向插件发布仓库，使 Magpie 能把 npm 包与同一个 GitHub 来源关联起来。公开 npm 包可用后，请上游维护者评审以下 `registry.json` 条目。自有仓库发行继续使用原包名，并省略 `community`。[插件清单](../../magpie-plugin/package.json) · [打包说明](../../magpie-plugin/README.md#发布包与推荐目录)
 
@@ -53,3 +53,5 @@ Magpie `0.1.5141` 的 GitHub 发现缓存已记录 `github:AndyChen1024/magpie-c
 ```
 
 发布后的验收条件是 `magpie plugin add magpie-connect-phone` 可从 npm 安装，且 Magpie 刷新推荐目录后可按中文名或包名搜索到该条目。正式目录索引刷新后，再核对同包名的 GitHub 卡片是否已去重。npm 发布和上游收录待办。
+
+同日基于旧基线 `1f0bc0a` 的续聊开发快照曾用 Bun `1.4.5` 核对 18 文件候选包，插件测试 35 项通过、1 项跳过。隔离 Magpie `0.1.5141` 的 Web 页面代理能加载解包候选及 GitHub 安装副本，推荐条目通过本地替代目录验证。该轮未复现桌面 WebView 的加载问题。

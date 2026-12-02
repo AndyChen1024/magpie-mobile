@@ -19,10 +19,13 @@ p { line-height: 1.5; margin: 8px 0; color: var(--muted); }
 section { border: 1px solid var(--line); border-radius: 14px; padding: 17px 19px; margin-bottom: 14px; }
 .pairing-section h2 { font-size: 20px; }
 .pairing-section #status { margin-top: 14px; }
+.optional-settings { padding: 8px 19px; }
+.optional-settings summary { width: fit-content; cursor: pointer; font-size: 14px; }
 li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-#status { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; }
-#status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-#status[data-status=online] { color: light-dark(#237144, #83d9a5); }
+#status, #codex-status { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; }
+#status::before, #codex-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+#status[data-status=online], #codex-status[data-status=on] { color: light-dark(#237144, #83d9a5); }
+#codex-status[data-status=problem] { color: light-dark(#a02a32, #ffa6aa); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 button { font: inherit; font-size: 13px; color: CanvasText; background: Canvas; border: 1px solid var(--line); border-radius: 7px; padding: 7px 11px; cursor: pointer; }
 button:hover, button:focus-visible { border-color: var(--accent); }
@@ -43,5 +46,5 @@ li button { flex-shrink: 0; }
 li button:not(.device-usage) { color: light-dark(#a02a32, #ffa6aa); }
 .device-usage[aria-pressed=true] { color: light-dark(#237144, #83d9a5); }
 #notice { min-height: 1.5em; }
-dialog { max-width: min(360px, 90vw); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+dialog { max-width: min(400px, 90vw); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
 dialog::backdrop { background: rgb(0 0 0 / 35%); }

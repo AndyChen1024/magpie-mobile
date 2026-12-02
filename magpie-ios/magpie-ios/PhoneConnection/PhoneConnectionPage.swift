@@ -5,13 +5,10 @@ struct PhoneConnectionPage: View {
     @Environment(\.magpieTheme) private var theme
     @ObservedObject var workspace: PhoneWorkspace
     @State private var showsScanner = false
+    @State private var scannedLink: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Connect Phone")
-                .font(.title2.bold())
-                .accessibilityAddTraits(.isHeader)
-
             MagpieCard {
                 VStack(alignment: .leading, spacing: 8) {
                     if workspace.status == .connecting {
@@ -46,10 +43,14 @@ struct PhoneConnectionPage: View {
             actions
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $showsScanner) {
-            PhoneQRScannerSheet { link in
+        .sheet(isPresented: $showsScanner, onDismiss: {
+            workspace.finishScan(scannedLink)
+            scannedLink = nil
+        }) {
+            PhoneQRScannerSheet(onCancel: { showsScanner = false }) { link in
+                guard showsScanner else { return }
+                scannedLink = link
                 showsScanner = false
-                workspace.pair(using: link)
             }
         }
     }
@@ -58,10 +59,34 @@ struct PhoneConnectionPage: View {
     private var actions: some View {
         switch workspace.status {
         case .unpaired, .authorizationExpired:
+            pairingActions
+        case .connected:
+            Button(action: workspace.readHost) {
+                Label("Refresh Mac Name", systemImage: "arrow.clockwise")
+            }
+            .frame(minHeight: 44)
+            .disabled(workspace.isReading)
+            .accessibilityIdentifier("phone-read")
+        case .disconnected:
+            Button(action: workspace.reconnect) {
+                Label("Reconnect", systemImage: "arrow.clockwise")
+            }
+            .frame(minHeight: 44)
+            .disabled(workspace.isScanning)
+            .accessibilityIdentifier("phone-reconnect")
+
+            pairingActions
+        case .connecting:
+            EmptyView()
+        }
+    }
+
+    private var pairingActions: some View {
+        VStack(alignment: .leading, spacing: 16) {
             Button {
-                showsScanner = true
+                if workspace.beginScan() { showsScanner = true }
             } label: {
-                Label("Scan Pairing Code", systemImage: "qrcode.viewfinder")
+                Label(workspace.status == .unpaired ? "Scan Pairing Code" : "Scan Again", systemImage: "qrcode.viewfinder")
                     .foregroundStyle(theme.background)
             }
             .buttonStyle(.borderedProminent)
@@ -76,22 +101,8 @@ struct PhoneConnectionPage: View {
             .controlSize(.large)
             .accessibilityLabel("Paste Pairing Link")
             .accessibilityIdentifier("phone-paste")
-        case .connected:
-            Button(action: workspace.readHost) {
-                Label("Refresh Mac Name", systemImage: "arrow.clockwise")
-            }
-            .frame(minHeight: 44)
-            .disabled(workspace.isReading)
-            .accessibilityIdentifier("phone-read")
-        case .disconnected:
-            Button(action: workspace.reconnect) {
-                Label("Reconnect", systemImage: "arrow.clockwise")
-            }
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("phone-reconnect")
-        case .connecting:
-            EmptyView()
         }
+        .disabled(!workspace.canScan)
     }
 
     private var statusTitle: LocalizedStringKey {
@@ -134,6 +145,8 @@ struct PhoneConnectionPage: View {
         case .invalidResponse: "Your Mac returned an invalid reply."
         case .notAuthorized: "Your Mac removed this phone’s authorization."
         case .deviceLimit: "Your Mac has reached its paired device limit."
+        case .requestTooLarge: "This request is too large for the relay."
+        case .requestTimedOut: "The Mac didn’t reply in time. Try again."
         case .secureStorage: "Couldn’t access this phone’s pairing in Keychain."
         }
     }

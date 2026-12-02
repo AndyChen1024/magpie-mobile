@@ -13,7 +13,8 @@
   "keywords": ["magpie-page"],
   "files": [
     "index.mjs", "launch-agent.mjs", "companion.mjs", "host.mjs", "protocol.mjs", "relay.mjs",
-    "usage.mjs", "page.html", "page.js", "service.html", "service.css", "service.js", "icon.png"
+    "codex-host.mjs", "codex-app-server.mjs", "usage.mjs",
+    "page.html", "page.js", "service.html", "service.css", "service.js", "icon.png"
   ],
   "magpie": {
     "name": "连接手机",

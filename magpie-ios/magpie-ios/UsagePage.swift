@@ -3,11 +3,132 @@ import SwiftUI
 import UIKit
 #endif
 
+#if os(iOS)
+struct PairedUsagePage: View {
+    @ObservedObject var workspace: UsageWorkspace
+    @ObservedObject var phone: PhoneWorkspace
+    let onOpenPhone: () -> Void
+
+    var body: some View {
+        #if canImport(MagpieShared)
+        if workspace.canConnect && !workspace.isFixture {
+            PairedUsageContent(workspace: workspace, phone: phone, onOpenPhone: onOpenPhone)
+        } else {
+            UsagePage(workspace: workspace)
+        }
+        #else
+        UsagePage(workspace: workspace)
+        #endif
+    }
+}
+
+#if canImport(MagpieShared)
+private struct PairedUsageContent: View {
+    @ObservedObject var workspace: UsageWorkspace
+    @ObservedObject var phone: PhoneWorkspace
+    let onOpenPhone: () -> Void
+
+    @AppStorage("usage.source") private var source = UsageSource.paired
+    @State private var showsDemo = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if showsDemo {
+                Button {
+                    showsDemo = false
+                } label: {
+                    Label("Back to LAN Usage", systemImage: "chevron.left")
+                }
+                .frame(minHeight: 44)
+                UsageDemoPage()
+            } else {
+                MagpieSegments(title: String(localized: "Usage Source"), options: UsageSource.allCases, selection: Binding(
+                    get: { source }, set: { value in
+                        source = value
+                        sync(value, session: phone.session)
+                    }
+                ), label: \.title)
+                .accessibilityIdentifier("usage-source")
+
+                if source == .manual {
+                    UsagePage(workspace: workspace)
+                } else if let session = phone.session, workspace.pairedIdentity == ObjectIdentifier(session) {
+                    let hostName = phone.host.flatMap { $0.hostID == session.hostID ? $0.displayName : nil }
+                    UsagePage(workspace: workspace, pairedHostName: hostName ?? "")
+                        .id(ObjectIdentifier(session))
+                } else {
+                    pairedConnection
+                    Button("View Demo Usage", action: { showsDemo = true })
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("usage-demo")
+                }
+            }
+        }
+        .onAppear { sync(source, session: phone.session) }
+        .onDisappear { if source == .paired { sync(.paired, session: nil) } }
+        .onValueChange(of: source) { sync($0, session: phone.session) }
+        .onReceive(phone.$session) { session in
+            if source == .paired { sync(.paired, session: session) }
+        }
+    }
+
+    @ViewBuilder
+    private var pairedConnection: some View {
+        switch phone.status {
+        case .unpaired, .authorizationExpired:
+            let expired = phone.status == .authorizationExpired
+            MagpieMessage(
+                title: expired ? UsageIssue.deviceNotAuthorized.title : String(localized: "Paired Mac"),
+                message: expired ? UsageIssue.deviceNotAuthorized.message : String(localized: "Pair this phone with your Mac to view usage."),
+                icon: "link"
+            )
+            Button("Open Connect Phone", action: onOpenPhone)
+                .buttonStyle(.borderedProminent)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("usage-open-pairing")
+        case .connecting:
+            ProgressView("Connecting to Mac…")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+        case .disconnected, .connected:
+            MagpieMessage(title: String(localized: "Paired Mac"),
+                          message: String(localized: "The paired Mac is offline."), icon: "wifi.slash")
+            Button("Reconnect", action: phone.reconnect)
+                .buttonStyle(.bordered)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("usage-reconnect")
+        }
+    }
+
+    private func sync(_ source: UsageSource, session: PhoneRelay?) {
+        guard source == .paired else {
+            workspace.activateManual()
+            return
+        }
+        workspace.bindPaired(identity: session.map(ObjectIdentifier.init), isCurrent: { [weak phone] in
+            session != nil && phone?.session === session
+        }, makeSession: {
+            guard let session else { return nil }
+            let query = SharedPairedUsageSource(exchange: { type, fields in
+                try await session.exchange(type: type, fields: fields, timeout: 8)
+            }, isCurrent: { [weak phone] in
+                phone?.session === session
+            }, onAuthorizationLost: { [weak phone] in
+                phone?.authorizationLost(on: session)
+            })
+            return SharedUsageSession(source: query, range: workspace.range, section: workspace.section)
+        })
+    }
+}
+#endif
+#endif
+
 struct UsagePage: View {
     @Environment(\.magpieTheme) private var theme
     @Environment(\.locale) private var locale
 
     @ObservedObject var workspace: UsageWorkspace
+    var pairedHostName: String? = nil
     @State private var showsConnection = false
     @State private var showsDemo = false
     @State private var selected: UsageRequestRow?
@@ -22,24 +143,40 @@ struct UsagePage: View {
                 }
                 .frame(minHeight: 44)
                 UsageDemoPage()
+            } else if let pairedHostName {
+                MagpieCard {
+                    MagpieRow(title: String(localized: "Paired Mac"), detail: pairedHostName, icon: "desktopcomputer")
+                }
+                usageContent
             } else if let origin = workspace.origin {
                 connectionHeader(origin)
-                filters
-                switch workspace.section {
-                case .overview: overview
-                case .requests: requests
-                }
+                usageContent
             } else {
                 disconnected
             }
         }
-        .onAppear { workspace.restoreIfNeeded() }
+        .onAppear { if pairedHostName == nil { workspace.restoreIfNeeded() } }
         .onValueChange(of: workspace.observationID) { _ in selected = nil }
         .onValueChange(of: workspace.range) { _ in selected = nil }
+        .onValueChange(of: workspace.section) { _ in selected = nil }
+        .onValueChange(of: workspace.snapshot.requests) { requests in
+            guard let selected else { return }
+            if case let .loaded(list) = requests, list.rows.contains(selected) { return }
+            self.selected = nil
+        }
         .sheet(isPresented: $showsConnection) {
             UsageConnectionForm(workspace: workspace)
         }
         .sheet(item: $selected) { item in requestDetail(item) }
+    }
+
+    @ViewBuilder
+    private var usageContent: some View {
+        filters
+        switch workspace.section {
+        case .overview: overview
+        case .requests: requests
+        }
     }
 
     private var disconnected: some View {

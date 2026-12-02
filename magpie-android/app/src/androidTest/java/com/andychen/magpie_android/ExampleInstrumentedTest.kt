@@ -19,6 +19,7 @@ class ExampleInstrumentedTest {
     fun useAppContext() {
         // Context of the app under test.
         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals("com.andychen.magpie_android", appContext.packageName)
+        // The standard build, or the id passed as -PphoneTestApplicationId.
+        assertEquals(BuildConfig.APPLICATION_ID, appContext.packageName)
     }
 }

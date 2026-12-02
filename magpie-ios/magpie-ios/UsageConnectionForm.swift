@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct UsageConnectionForm: View {
     @Environment(\.dismiss) private var dismiss
@@ -8,6 +9,14 @@ struct UsageConnectionForm: View {
     @State private var key = ""
     @State private var issue: UsageConnectionError?
     @State private var confirmsDisconnect = false
+    @State private var importingCertificate = false
+    @State private var certificate: GatewayCertificate?
+    @State private var keepSavedCertificate = true
+    @State private var certificateIssue: String?
+
+    private var hasCertificate: Bool {
+        certificate != nil || (keepSavedCertificate && workspace.hasSavedCertificate && (try? UsageOrigin(address)) == workspace.origin)
+    }
 
     var body: some View {
         NavigationStack {
@@ -31,7 +40,33 @@ struct UsageConnectionForm: View {
                 } header: {
                     Text("Gateway Settings")
                 } footer: {
-                    Text("Use a Magpie gateway with local network sharing enabled. Your device must trust its HTTPS certificate. When you change hosts, enter the key for the new host.")
+                    Text("Use a Magpie gateway with local network sharing enabled. When you change hosts, enter the key for the new host.")
+                }
+
+                if workspace.canConnect {
+                    Section {
+                        Button { importingCertificate = true } label: {
+                            let title = hasCertificate ? String(localized: "Replace CA") : String(localized: "Import CA")
+                            Label(title, systemImage: "doc.badge.plus")
+                        }
+                        .accessibilityIdentifier("usage-import-ca")
+                        if hasCertificate {
+                            Button("Remove CA", role: .destructive) {
+                                certificate = nil
+                                keepSavedCertificate = false
+                                certificateIssue = nil
+                            }
+                            .accessibilityIdentifier("usage-remove-ca")
+                        }
+                        if let certificateIssue {
+                            Label(certificateIssue, systemImage: "exclamationmark.circle")
+                                .accessibilityIdentifier("usage-ca-issue")
+                        }
+                    } header: {
+                        Text("Gateway CA")
+                    } footer: {
+                        Text("If your gateway uses a private certificate authority, import its CA file. This certificate applies only to the gateway address above.")
+                    }
                 }
 
                 if !workspace.canConnect {
@@ -65,6 +100,7 @@ struct UsageConnectionForm: View {
             }
         }
         .onAppear { address = workspace.origin?.address ?? "" }
+        .fileImporter(isPresented: $importingCertificate, allowedContentTypes: [.data], onCompletion: importCertificate)
         .confirmationDialog("Disconnect and remove this host's gateway key?", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
             Button("Disconnect and Remove", role: .destructive, action: disconnect)
         }
@@ -72,11 +108,22 @@ struct UsageConnectionForm: View {
 
     private func connect() {
         do {
-            try workspace.connect(address: address, key: key)
+            try workspace.connect(address: address, key: key, certificate: certificate, keepSavedCertificate: keepSavedCertificate)
             key = ""
             dismiss()
         } catch {
             issue = error as? UsageConnectionError ?? .secureStorage
+        }
+    }
+
+    private func importCertificate(_ result: Result<URL, Error>) {
+        do {
+            certificate = try GatewayCertificate.read(from: result.get())
+            certificateIssue = nil
+        } catch let error as GatewayCertificate.ImportError {
+            certificateIssue = error.localizedDescription
+        } catch {
+            certificateIssue = String(localized: "Could not read the CA certificate file.")
         }
     }
 

@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import Foundation
 
@@ -8,22 +9,46 @@ final class PhoneRelay {
     private let challenge: PhoneChallenge
     private var records: PaseoProtectedRecords
 
-    var onDisconnect: (() -> Void)? {
-        get { socket.onDisconnect }
-        set { socket.onDisconnect = newValue }
-    }
+    private let inbox = PhoneRelayInbox()
+    private var outbound: [(id: String, payload: Data)] = []
+    private var reader: Task<Void, Never>?
+    private var writer: Task<Void, Never>?
+    private(set) var isClosed = false
+    var onDisconnect: ((PhoneConnectionError) -> Void)?
+
+    var hostID: String { offer.serverId }
+    var hostIdentity: String { offer.hostIdentity }
+    // The reader delivers original event bytes on MainActor in wire order.
+    var events: AnyPublisher<Data, Never> { inbox.events.eraseToAnyPublisher() }
 
     private init(socket: PhoneRelaySocket, offer: PhoneOffer, challenge: PhoneChallenge, records: PaseoProtectedRecords) {
         self.socket = socket
         self.offer = offer
         self.challenge = challenge
         self.records = records
+        socket.onDisconnect = { [weak self] error in self?.close(error: error) }
+        reader = Task { [weak self, socket] in
+            do {
+                while !Task.isCancelled {
+                    let wire = try await Self.receiveWire(using: socket)
+                    guard let self, !isClosed else { return }
+                    let payload = try Self.protectedOperation { try self.records.decode(wire) }
+                    try inbox.route(payload)
+                }
+            } catch {
+                self?.close(error: error as? PhoneConnectionError ?? .unreachable)
+            }
+        }
     }
 
-    nonisolated deinit {}
+    nonisolated deinit {
+        reader?.cancel()
+        writer?.cancel()
+    }
 
-    static func connect(to offer: PhoneOffer) async throws -> PhoneRelay {
+    static func connect(to offer: PhoneOffer, onConnecting: (_ close: @escaping () -> Void) -> Void) async throws -> PhoneRelay {
         let socket = PhoneRelaySocket(url: try offer.relayURL())
+        onConnecting { socket.close() }
         do {
             return try await socket.withDeadline(seconds: 12) {
                 var noise = try protectedOperation { try PaseoNoiseInitiator(macKey: offer.macKey()) }
@@ -37,7 +62,8 @@ final class PhoneRelay {
                 guard let envelope = ready.protected, envelope.v == 1,
                       let message = Data(base64Encoded: envelope.message) else { throw PhoneConnectionError.invalidChannel }
                 var records = try protectedOperation { try noise.finish(message) }
-                let payload = try await receiveRecord(using: socket, records: &records)
+                let wire = try await receiveWire(using: socket)
+                let payload = try protectedOperation { try records.decode(wire) }
                 let challenge = try decode(PhoneChallenge.self, from: payload)
                 try challenge.validate(for: offer)
                 return PhoneRelay(socket: socket, offer: offer, challenge: challenge, records: records)
@@ -65,19 +91,71 @@ final class PhoneRelay {
         }
     }
 
-    func close() { socket.close() }
+    func close(error: PhoneConnectionError = .unreachable) {
+        guard !isClosed else { return }
+        isClosed = true
+        socket.close(error: error)
+        reader?.cancel()
+        writer?.cancel()
+        outbound.removeAll()
+        let notify = onDisconnect
+        onDisconnect = nil
+        notify?(error)
+        inbox.close(error)
+    }
+
+    func exchange(type: String, fields: Data, timeout: TimeInterval = 8) async throws -> Data {
+        guard var object = (try? JSONSerialization.jsonObject(with: fields)) as? [String: Any], !type.isEmpty else {
+            throw PhoneConnectionError.invalidResponse
+        }
+        let id = UUID().uuidString.lowercased()
+        object["v"] = 1
+        object["type"] = type
+        object["id"] = id
+        return try await exchange(id: id, payload: JSONSerialization.data(withJSONObject: object), timeout: timeout)
+    }
 
     private func send(_ request: PhoneRequest) async throws -> PhoneResponse {
-        try await socket.withDeadline(seconds: 8) {
-            let record = try Self.protectedOperation { try records.encode(JSONEncoder().encode(request)) }
-            let frame: URLSessionWebSocketTask.Message = records.binary ? .data(record) : .string(record.base64EncodedString())
-            try await socket.send(frame)
-            var readRecords = records
-            let payload = try await Self.receiveRecord(using: socket, records: &readRecords)
-            records = readRecords
-            let result = try Self.decode(PhoneResponse.self, from: payload)
-            try result.validate(for: request)
-            return result
+        let payload = try await exchange(id: request.id, payload: JSONEncoder().encode(request), timeout: 8)
+        let result = try Self.decode(PhoneResponse.self, from: payload)
+        try result.validate(for: request)
+        return result
+    }
+
+    private func exchange(id: String, payload: Data, timeout: TimeInterval) async throws -> Data {
+        try Task.checkCancellation()
+        guard !isClosed else { throw PhoneConnectionError.unreachable }
+        let wireSize = payload.count + PaseoProtectedRecords.recordOverhead
+        let frameSize = records.binary ? wireSize : ((wireSize + 2) / 3) * 4
+        guard frameSize <= PaseoProtectedRecords.maxWireBytes else { throw PhoneConnectionError.requestTooLarge }
+        guard timeout.isFinite, timeout > 0 else { throw PhoneConnectionError.requestTimedOut }
+        defer { outbound.removeAll { $0.id == id } }
+        let reply: Data = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                inbox.expect(id, timeout: timeout, continuation: continuation)
+                outbound.append((id, payload))
+                if writer == nil { writer = Task { [weak self] in await self?.writeOutbound() } }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.inbox.fail(id, with: CancellationError()) }
+        }
+        try Task.checkCancellation()
+        return reply
+    }
+
+    private func writeOutbound() async {
+        defer { writer = nil }
+        do {
+            while !isClosed, !outbound.isEmpty {
+                let (id, payload) = outbound.removeFirst()
+                guard inbox.isPending(id) else { continue }
+                // Finish sending every encoded record to keep the Noise nonce in sync.
+                let record = try Self.protectedOperation { try records.encode(payload) }
+                let frame: URLSessionWebSocketTask.Message = records.binary ? .data(record) : .string(record.base64EncodedString())
+                try await socket.send(frame)
+            }
+        } catch {
+            close(error: error as? PhoneConnectionError ?? .unreachable)
         }
     }
 
@@ -106,7 +184,7 @@ final class PhoneRelay {
         }
     }
 
-    private static func receiveRecord(using socket: PhoneRelaySocket, records: inout PaseoProtectedRecords) async throws -> Data {
+    private static func receiveWire(using socket: PhoneRelaySocket) async throws -> Data {
         while true {
             let wire: Data
             switch try await socket.receive() {
@@ -118,7 +196,7 @@ final class PhoneRelay {
                 wire = decoded
             @unknown default: throw PhoneConnectionError.invalidChannel
             }
-            return try protectedOperation { try records.decode(wire) }
+            return wire
         }
     }
 
@@ -143,6 +221,68 @@ final class PhoneRelay {
 }
 
 @MainActor
+final class PhoneRelayInbox {
+    private struct Pending {
+        let reply: CheckedContinuation<Data, Error>
+        let timer: Task<Void, Never>
+    }
+
+    private struct Envelope: Decodable {
+        let v: Int
+        let type: String
+    }
+
+    private struct ResultID: Decodable {
+        let id: String
+    }
+
+    private var pending: [String: Pending] = [:]
+    let events = PassthroughSubject<Data, Never>()
+
+    func expect(_ id: String, timeout: TimeInterval, continuation: CheckedContinuation<Data, Error>) {
+        let timer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(min(timeout, Double(Int64.max / 2)))) }
+            catch { return }
+            self?.fail(id, with: PhoneConnectionError.requestTimedOut)
+        }
+        pending[id] = Pending(reply: continuation, timer: timer)
+    }
+
+    func isPending(_ id: String) -> Bool { pending[id] != nil }
+
+    func route(_ payload: Data) throws {
+        let decoder = JSONDecoder()
+        guard let envelope = try? decoder.decode(Envelope.self, from: payload), envelope.v == 1 else {
+            throw PhoneConnectionError.invalidResponse
+        }
+        switch envelope.type {
+        case "result":
+            guard let result = try? decoder.decode(ResultID.self, from: payload), !result.id.isEmpty else {
+                throw PhoneConnectionError.invalidResponse
+            }
+            finish(result.id, with: .success(payload))
+        case "event":
+            events.send(payload)
+        default:
+            break
+        }
+    }
+
+    func fail(_ id: String, with error: Error) { finish(id, with: .failure(error)) }
+
+    func close(_ error: Error) {
+        for id in Array(pending.keys) { fail(id, with: error) }
+        events.send(completion: .finished)
+    }
+
+    private func finish(_ id: String, with result: Result<Data, Error>) {
+        guard let request = pending.removeValue(forKey: id) else { return }
+        request.timer.cancel()
+        request.reply.resume(with: result)
+    }
+}
+
+@MainActor
 private final class PhoneRelaySocket {
     typealias Frame = URLSessionWebSocketTask.Message
     private let task: URLSessionWebSocketTask
@@ -151,10 +291,11 @@ private final class PhoneRelaySocket {
     private var frames: AsyncThrowingStream<Frame, Error>.Iterator
     private var pump: Task<Void, Never>?
     private var isClosed = false
-    var onDisconnect: (() -> Void)?
+    var onDisconnect: ((PhoneConnectionError) -> Void)?
 
     init(url: URL) {
-        let stream = AsyncThrowingStream<Frame, Error>.makeStream(bufferingPolicy: .bufferingOldest(8))
+        // Match Android’s bound for bursts of replayed Codex events.
+        let stream = AsyncThrowingStream<Frame, Error>.makeStream(bufferingPolicy: .bufferingOldest(1024))
         continuation = stream.continuation
         frames = stream.stream.makeAsyncIterator()
         let configuration = URLSessionConfiguration.ephemeral
@@ -173,7 +314,6 @@ private final class PhoneRelaySocket {
             } catch {
                 guard let self, !self.isClosed else { return }
                 self.close(error: Self.networkError(error))
-                self.onDisconnect?()
             }
         }
     }
@@ -227,6 +367,7 @@ private final class PhoneRelaySocket {
         session.invalidateAndCancel()
         pump?.cancel()
         pump = nil
+        onDisconnect?(error)
     }
 
     private static func networkError(_ error: Error) -> PhoneConnectionError {

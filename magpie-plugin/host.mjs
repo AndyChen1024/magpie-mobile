@@ -1,10 +1,11 @@
 import { randomBytes, randomUUID, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { hostname } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { exportPublicKey, exportSecretKey, generateKeyPair, importPublicKey, importSecretKey } from '@getpaseo/relay/e2ee';
+import { createCodexService } from './codex-host.mjs';
 import { connectRelay } from './relay.mjs';
 import { deviceId, encodePairing, isBase64url, localRelay, proofBytes, version } from './protocol.mjs';
 import { gatewayUsageSource, projectUsage, usageGatewayFile, usageQuery } from './usage.mjs';
@@ -69,6 +70,18 @@ function matchesTicket(candidate, current) {
     timingSafeEqual(Buffer.from(candidate), Buffer.from(current.ticket));
 }
 
+/** Keeps the directory that also holds the launcher's Node, so the path survives shell sessions. */
+function stableExecutable(path) {
+  if (typeof path !== 'string' || path.length > 1024 || !isAbsolute(path)) return null;
+  try {
+    const stable = join(realpathSync(dirname(path)), basename(path));
+    accessSync(stable, constants.X_OK);
+    return statSync(stable).isFile() ? stable : null;
+  } catch {
+    return null;
+  }
+}
+
 export function startHost(directory, socketPath, options = {}) {
   privateDirectory(directory);
   const statePath = join(directory, 'devices.json');
@@ -77,7 +90,8 @@ export function startHost(directory, socketPath, options = {}) {
   let relay;
   let offer;
   let currentPairing;
-  // A replacement grant for the same key starts with its own live sessions.
+  let codex;
+  // Track live sessions by grant identity so replacing a grant cannot inherit a connection.
   const connectedGrants = new WeakMap();
 
   function saveState(patch) {
@@ -99,7 +113,9 @@ export function startHost(directory, socketPath, options = {}) {
       void channel.send(JSON.stringify({ v: version, ...message })).catch(() => channel.close());
     }
 
+    // Every pushed event and every request checks the grant again, as `host.get` does.
     const authorized = () => Boolean(grant && state.devices.includes(grant));
+    const codexSession = { authorized, deviceId: () => grant?.id, push: send };
 
     async function readUsageResult(query, id) {
       try {
@@ -168,6 +184,7 @@ export function startHost(directory, socketPath, options = {}) {
           const sessions = connectedGrants.get(grant);
           if (sessions === 1) connectedGrants.delete(grant);
           if (sessions > 1) connectedGrants.set(grant, sessions - 1);
+          codex.detach(codexSession);
         });
         send({ type: 'challenge', serverId: offer.serverId, nonce });
       },
@@ -178,6 +195,14 @@ export function startHost(directory, socketPath, options = {}) {
         if (request?.v !== version || typeof request.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(request.id)) return;
         if (request.type === 'usage.summary' || request.type === 'usage.requests') {
           handleUsage(request);
+          return;
+        }
+        if (typeof request.type === 'string' && request.type.startsWith('codex.') && authorized()) {
+          // Codex answers later. A grant revoked in the meantime gets no session data.
+          codex.handle(request, codexSession).then(
+            (result) => send({ type: 'result', id: request.id, ...(authorized() ? result : { error: 'device_not_authorized' }) }),
+            () => send({ type: 'result', id: request.id, error: authorized() ? 'operation_failed' : 'device_not_authorized' }),
+          );
           return;
         }
         let result;
@@ -194,7 +219,7 @@ export function startHost(directory, socketPath, options = {}) {
                 : { error: 'device_not_authorized' };
               break;
             default:
-              result = { error: 'unsupported_request' };
+              result = { error: request.type?.startsWith?.('codex.') ? 'device_not_authorized' : 'unsupported_request' };
           }
         } catch {
           result = { error: 'operation_failed' };
@@ -219,9 +244,24 @@ export function startHost(directory, socketPath, options = {}) {
               connected: relayOnline && connectedGrants.has(device),
             })),
             pairingExpiresAt: currentPairing?.expiresAt,
+            codex: codex.localStatus(),
           };
           break;
         }
+        // Codex access is off until someone on this Mac turns it on here.
+        case 'codex.enable': {
+          const bin = request.bin === undefined ? state.codex?.bin : stableExecutable(request.bin);
+          if (request.bin !== undefined && !bin) { result = { error: 'invalid_codex_bin' }; break; }
+          saveState({ codex: { enabled: true, ...(bin ? { bin } : {}) } });
+          codex.configure(state.codex);
+          result = { ok: true, codex: codex.localStatus() };
+          break;
+        }
+        case 'codex.disable':
+          saveState({ codex: { ...state.codex, enabled: false } });
+          codex.configure(state.codex);
+          result = { ok: true, codex: codex.localStatus() };
+          break;
         case 'usage.set': {
           const { id, allowUsage } = request;
           if (!state.devices.some((device) => device.id === id)) { result = { error: 'device_not_authorized' }; break; }
@@ -268,6 +308,10 @@ export function startHost(directory, socketPath, options = {}) {
   try { unlinkSync(socketPath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   server.listen(socketPath, () => {
     state = readState(statePath);
+    codex = createCodexService({
+      directory, writeJson: writePrivateJson, enabled: state.codex?.enabled === true, configuredBin: state.codex?.bin,
+      ...options.codex,
+    });
     const { serverId, daemonPublicKeyB64, daemonSecretKeyB64 } = state;
     offer = { v: 2, serverId, daemonPublicKeyB64, relay: options.relay ?? localRelay, minimumSecurityMode: 'protected' };
     relay = connectRelay(offer, {
@@ -278,6 +322,7 @@ export function startHost(directory, socketPath, options = {}) {
   return {
     stop() {
       relay?.stop();
+      codex?.stop();
       server.close();
     },
   };

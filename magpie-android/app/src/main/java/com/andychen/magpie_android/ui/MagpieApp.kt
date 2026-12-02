@@ -85,9 +85,13 @@ internal fun MagpieApp(
     theme: ThemeMode,
     onThemeChange: (ThemeMode) -> Unit,
     phoneContent: @Composable () -> Unit = {},
+    /** Fills the Sessions tab and lays itself out. Receives a way to open Connect Phone. */
+    sessionsContent: (@Composable (openPhone: () -> Unit) -> Unit)? = null,
+    sessionsShowDemo: Boolean = true,
+    startOnSessions: Boolean = false,
     usageContent: @Composable (openPhone: () -> Unit) -> Unit
 ) {
-    var page by rememberSaveable { mutableStateOf(Page.Agents) }
+    var page by rememberSaveable { mutableStateOf(if (startOnSessions) Page.Sessions else Page.Agents) }
     var previousPage by rememberSaveable { mutableStateOf(Page.Agents) }
     var phoneBackPage by rememberSaveable { mutableStateOf(Page.Agents) }
     val pageStates = rememberSaveableStateHolder()
@@ -111,7 +115,12 @@ internal fun MagpieApp(
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = { MagpieHeader(page, onSettings = { navigate(Page.Settings) }, onBack = ::goBack) },
+        topBar = {
+            MagpieHeader(
+                page, demoData = page != Page.Sessions || sessionsShowDemo,
+                onSettings = { navigate(Page.Settings) }, onBack = ::goBack
+            )
+        },
         bottomBar = { MagpieNavigation(page, ::navigate) }
     ) { innerPadding ->
         Box(
@@ -124,6 +133,10 @@ internal fun MagpieApp(
             pageStates.SaveableStateProvider(page.name) {
                 if (page == Page.Usage) {
                     Box(Modifier.widthIn(max = 640.dp).fillMaxSize()) { usageContent { navigate(Page.Phone) } }
+                    return@SaveableStateProvider
+                }
+                if (page == Page.Sessions && sessionsContent != null) {
+                    Box(Modifier.widthIn(max = 640.dp).fillMaxSize()) { sessionsContent { navigate(Page.Phone) } }
                     return@SaveableStateProvider
                 }
                 Column(
@@ -154,7 +167,7 @@ internal fun MagpieApp(
 }
 
 @Composable
-private fun MagpieHeader(page: Page, onSettings: () -> Unit, onBack: () -> Unit) {
+private fun MagpieHeader(page: Page, demoData: Boolean, onSettings: () -> Unit, onBack: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
@@ -175,7 +188,7 @@ private fun MagpieHeader(page: Page, onSettings: () -> Unit, onBack: () -> Unit)
             Text("magpie", style = MaterialTheme.typography.titleLarge)
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            if (page != Page.Usage && page != Page.Settings && page != Page.Phone) {
+            if (demoData && page != Page.Usage && page != Page.Settings && page != Page.Phone) {
                 Text(
                     stringResource(R.string.demo_data),
                     style = MaterialTheme.typography.bodySmall,

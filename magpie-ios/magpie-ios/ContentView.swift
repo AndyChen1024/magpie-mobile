@@ -51,7 +51,7 @@ enum MagpiePage: String, Identifiable {
 
     var contextLabel: String? {
         switch self {
-        case .usage: String(localized: "LAN Usage")
+        case .usage: nil
         #if os(iOS)
         case .phoneConnection: nil
         #endif
@@ -124,6 +124,10 @@ private struct MagpieWorkspace: View {
     let usage: UsageWorkspace
     #if os(iOS)
     @EnvironmentObject private var phone: PhoneWorkspace
+    @State private var phoneReturnPage = MagpiePage.agents
+    #if canImport(MagpieShared)
+    @StateObject private var codex = CodexSessionsWorkspace()
+    #endif
     #endif
     @State private var page = MagpiePage.agents
     @State private var showsMore = false
@@ -140,34 +144,26 @@ private struct MagpieWorkspace: View {
             header
                 .accessibilityHidden(showsMore)
 
-            ScrollView {
-                pageContent
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 24)
-                    .frame(maxWidth: 680)
-                    .frame(maxWidth: .infinity)
-            }
-            .id(page)
-            .scrollDismissesKeyboard(.interactively)
-            .accessibilityHidden(showsMore)
-            .overlay {
-                if showsMore {
-                    ZStack(alignment: .bottomTrailing) {
-                        Color.black.opacity(0.001)
-                            .accessibilityHidden(true)
-                            .onTapGesture { showsMore = false }
+            workspaceContent
+                .id(page)
+                .accessibilityHidden(showsMore)
+                .overlay {
+                    if showsMore {
+                        ZStack(alignment: .bottomTrailing) {
+                            Color.black.opacity(0.001)
+                                .accessibilityHidden(true)
+                                .onTapGesture { showsMore = false }
 
-                        ViewThatFits(in: .vertical) {
-                            moreMenu.fixedSize(horizontal: false, vertical: true)
-                            ScrollView { moreMenu }
-                                .frame(maxWidth: 260)
+                            ViewThatFits(in: .vertical) {
+                                moreMenu.fixedSize(horizontal: false, vertical: true)
+                                ScrollView { moreMenu }
+                                    .frame(maxWidth: 260)
+                            }
+                            .padding(.trailing, 8)
+                            .padding(.bottom, 6)
                         }
-                        .padding(.trailing, 8)
-                        .padding(.bottom, 6)
                     }
                 }
-            }
 
             tabBar
         }
@@ -175,23 +171,44 @@ private struct MagpieWorkspace: View {
         .tint(theme.ink)
         .background(theme.background.ignoresSafeArea())
         .sheet(isPresented: $showsSettings) {
-            SettingsPage(appearance: $appearance, usage: usage)
+            SettingsPage(appearance: $appearance)
         }
         .environment(\.magpieTheme, theme)
     }
 
+    @ViewBuilder
+    private var workspaceContent: some View {
+        #if os(iOS) && canImport(MagpieShared)
+        if page == .sessions {
+            CodexSessionsPage(workspace: codex, onOpenPhone: { open(.phoneConnection) })
+                .task { codex.bindPhone(phone) }
+                .frame(maxWidth: 680, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+        } else {
+            scrollablePage
+        }
+        #else
+        scrollablePage
+        #endif
+    }
+
+    private var scrollablePage: some View {
+        ScrollView {
+            pageContent
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
     private var header: some View {
         HStack(spacing: 6) {
-            Image("MagpieMobileMark")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 19, height: 19)
-                .accessibilityHidden(true)
-            Text("magpie")
-                .font(.headline)
-
+            headerTitle
             Spacer(minLength: 8)
-            if let label = page.contextLabel {
+            if let label = contextLabel {
                 Text(label)
                     .font(.caption)
                     .foregroundStyle(theme.muted)
@@ -214,6 +231,50 @@ private struct MagpieWorkspace: View {
         .frame(minHeight: 48)
     }
 
+    private var contextLabel: String? {
+        #if os(iOS) && canImport(MagpieShared)
+        if page == .sessions, phone.status != .unpaired, phone.status != .authorizationExpired { return nil }
+        #endif
+        return page.contextLabel
+    }
+
+    @ViewBuilder
+    private var headerTitle: some View {
+        #if os(iOS)
+        if page == .phoneConnection {
+            Button {
+                open(phoneReturnPage)
+            } label: {
+                Label("Back", systemImage: "chevron.left")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("phone-back")
+            Text(page.title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+        } else {
+            brand
+        }
+        #else
+        brand
+        #endif
+    }
+
+    private var brand: some View {
+        HStack(spacing: 6) {
+            Image("MagpieMobileMark")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 19, height: 19)
+                .accessibilityHidden(true)
+            Text("magpie")
+                .font(.headline)
+        }
+    }
+
     @ViewBuilder
     private var pageContent: some View {
         switch page {
@@ -221,9 +282,11 @@ private struct MagpieWorkspace: View {
         case .sessions: SessionsPage()
         case .library: LibraryPage()
         case .providers: ProvidersPage()
-        case .usage: UsagePage(workspace: usage)
         #if os(iOS)
+        case .usage: PairedUsagePage(workspace: usage, phone: phone, onOpenPhone: { open(.phoneConnection) })
         case .phoneConnection: PhoneConnectionPage(workspace: phone)
+        #else
+        case .usage: UsagePage(workspace: usage)
         #endif
         case .routing, .gateway, .masking, .plugins: OverviewPage(page: page)
         }
@@ -307,6 +370,11 @@ private struct MagpieWorkspace: View {
 
     private func open(_ destination: MagpiePage) {
         showsMore = false
+        #if os(iOS)
+        if destination == .phoneConnection, page != .phoneConnection {
+            phoneReturnPage = page
+        }
+        #endif
         page = destination
     }
 }

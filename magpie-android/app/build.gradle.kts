@@ -3,6 +3,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// -PphoneTestApplicationId=<id> builds a side-by-side experiment under another
+// applicationId and launcher label. Code, namespace and signing stay the same.
+val standardApplicationId = "com.andychen.magpie_android"
+val phoneTestApplicationId = providers.gradleProperty("phoneTestApplicationId").orNull?.also { id ->
+    require(Regex("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+").matches(id) && id != standardApplicationId) {
+        "phoneTestApplicationId must be a package name other than $standardApplicationId"
+    }
+}
+
 android {
     namespace = "com.andychen.magpie_android"
     compileSdk {
@@ -10,7 +19,9 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.andychen.magpie_android"
+        applicationId = phoneTestApplicationId ?: standardApplicationId
+        manifestPlaceholders["appLabel"] =
+            if (phoneTestApplicationId == null) "@string/app_name" else "@string/app_name_continuation_test"
         minSdk = 28
         targetSdk = 36
         versionCode = 4

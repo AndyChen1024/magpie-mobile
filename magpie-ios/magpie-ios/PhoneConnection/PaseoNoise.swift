@@ -86,6 +86,7 @@ struct PaseoProtectedRecords {
     // The Mac companion caps WebSocket messages at 8 KiB. Its JSON protocol
     // fits in one Noise chunk, so require a complete FIRST | FINAL text record.
     static let maxWireBytes = 8192
+    static let recordOverhead = 24
     private let sender: PaseoNoiseCipher
     private let receiver: PaseoNoiseCipher
     private var sendCounter: UInt64 = 0
@@ -99,7 +100,7 @@ struct PaseoProtectedRecords {
     }
 
     mutating func encode(_ json: Data) throws -> Data {
-        guard json.count <= Self.maxWireBytes - 24 else { throw PhoneConnectionError.invalidChannel }
+        guard json.count <= Self.maxWireBytes - Self.recordOverhead else { throw PhoneConnectionError.invalidChannel }
         var size = UInt32(json.count).bigEndian
         let header = Data([0, 3]) + withUnsafeBytes(of: &size) { Data($0) }
         let result = try sender.seal(header + json, counter: sendCounter)
@@ -109,7 +110,7 @@ struct PaseoProtectedRecords {
     }
 
     mutating func decode(_ record: Data) throws -> Data {
-        guard (24...Self.maxWireBytes).contains(record.count),
+        guard (Self.recordOverhead...Self.maxWireBytes).contains(record.count),
               record.prefix(2).reduce(0, { (Int($0) << 8) | Int($1) }) == record.count - 2
         else { throw PhoneConnectionError.invalidChannel }
         let plaintext = try receiver.open(Data(record.dropFirst(2)), counter: receiveCounter)

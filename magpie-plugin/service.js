@@ -7,6 +7,10 @@ const descriptions = {
   connecting: ['正在连接', '请检查本地中继是否在运行。Mac 会自动重连。'],
   online: ['已连通', '可以生成二维码，配对新设备。'],
 };
+const codexProblems = {
+  codex_unavailable: '没有找到 Codex 命令行。安装后重试；后台服务不读取终端的 PATH，也可按插件说明用 host-control 指定路径。',
+  codex_tools_not_restricted: 'Codex 未确认已停用插件、MCP 和联网搜索，手机追问已被拒绝。',
+};
 let busy = false;
 let expiry;
 let previousDevices;
@@ -89,6 +93,29 @@ function renderDevices(devices, status) {
   }));
 }
 
+function renderCodex(codex) {
+  const status = el('codex-status');
+  el('codex-enable').hidden = !codex || codex.enabled;
+  el('codex-disable').hidden = !codex?.enabled;
+  if (!codex) {
+    status.textContent = '状态未知';
+    status.dataset.status = 'unknown';
+    el('codex-detail').textContent = '暂时无法读取 Codex 设置。';
+    return;
+  }
+  const problem = codex.problem && (codexProblems[codex.problem] ?? 'Codex 未能启动，请确认命令行可用后重试。');
+  status.textContent = codex.enabled ? (problem ? '需要处理' : '已允许') : '未允许';
+  status.dataset.status = codex.enabled ? (problem ? 'problem' : 'on') : 'off';
+  if (problem) {
+    el('codex-detail').textContent = problem;
+  } else if (codex.enabled) {
+    el('codex-detail').textContent = '已授权的手机可以查看 Codex 会话并发送只读追问，审批请求一律拒绝。' +
+      (codex.activeTurns ? `正在执行 ${codex.activeTurns} 个追问。` : '');
+  } else {
+    el('codex-detail').textContent = '默认关闭。开启前手机无法读取任何 Codex 会话。';
+  }
+}
+
 function clearPairing() {
   clearTimeout(expiry);
   pairingUntil = 0;
@@ -103,11 +130,12 @@ async function refresh() {
   const request = {};
   pendingStatus = request;
   try {
-    const { status, devices, pairingExpiresAt } = await call('status');
+    const { status, devices, pairingExpiresAt, codex } = await call('status');
     if (pendingStatus !== request) return;
     const relayStatus = Object.hasOwn(descriptions, status) ? status : 'unknown';
     showStatus(relayStatus);
     renderDevices(devices ?? [], relayStatus);
+    renderCodex(codex);
     if (pairingUntil && pairingExpiresAt !== pairingUntil && (status === 'online' || status === 'connecting')) {
       clearPairing();
     }
@@ -115,6 +143,7 @@ async function refresh() {
     if (pendingStatus !== request) return;
     showStatus('unknown');
     renderDevices([], 'unknown');
+    renderCodex();
   } finally {
     if (pendingStatus === request) pendingStatus = undefined;
   }
@@ -173,5 +202,12 @@ el('revoke-device').addEventListener('click', () => {
   el('confirm-revoke').close();
   void perform(() => call('revoke', id), '设备权限已撤销。');
 });
+el('codex-enable').addEventListener('click', () => el('confirm-codex').showModal());
+el('keep-codex-off').addEventListener('click', () => el('confirm-codex').close());
+el('allow-codex').addEventListener('click', () => {
+  el('confirm-codex').close();
+  void perform(() => call('codex.enable'), '已允许手机使用 Codex。');
+});
+el('codex-disable').addEventListener('click', () => perform(() => call('codex.disable'), 'Codex 访问已关闭，进行中的追问已中断。'));
 void refresh();
 setInterval(refresh, 1500);

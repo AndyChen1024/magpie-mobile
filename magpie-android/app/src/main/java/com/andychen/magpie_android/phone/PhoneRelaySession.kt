@@ -6,7 +6,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -30,23 +33,30 @@ import java.util.concurrent.TimeUnit
 internal class PhoneServerError(val code: String) : Exception()
 internal class PhoneProtocolError : Exception()
 
+/** The request does not fit one relay frame, so nothing was written. */
+internal class PhoneRequestTooLarge : Exception()
+
 /**
  * One protected connection to the Mac. After the handshake, replies are routed
- * to their requests by `id`.
+ * to their requests by `id` and everything the Mac pushes is offered on [events].
  */
 internal class PhoneRelaySession(
     client: OkHttpClient,
     private val offer: PhoneOffer,
 ) : Closeable {
-    private val inbox = Channel<String>(16)
+    // A replayed turn arrives as a burst of frames, each at most one relay frame.
+    private val inbox = Channel<String>(INBOX_FRAMES)
     private val opened = CompletableDeferred<Unit>()
     private val closed = CompletableDeferred<Unit>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
-    private val cipherLock = Any()
+    private val pushed = Channel<String>(EVENT_BACKLOG, BufferOverflow.DROP_OLDEST)
+    private val sendLock = Any()
     @Volatile private var channel: PaseoProtectedChannel? = null
     private lateinit var nonce: String
 
+    /** Host events in arrival order, for one collector. Each carries its own sequence number. */
+    val events: Flow<String> = pushed.receiveAsFlow()
     val isOpen: Boolean get() = !closed.isCompleted
 
     /** Route a device revocation from any protected request through the connection owner. */
@@ -160,6 +170,7 @@ internal class PhoneRelaySession(
                 val message = receiveProtected()
                 when ((message["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content) {
                     "result" -> pending.remove(message.string("id"))?.complete(message)
+                    "event" -> pushed.trySend(message.toString())
                     // Other record types belong to a newer Mac.
                 }
             }
@@ -175,15 +186,20 @@ internal class PhoneRelaySession(
             val text = inbox.receive()
             // The Mac may send a second ready in response to an in-flight hello retry.
             if (text.startsWith("{") && parseObject(text).string("type") == "e2ee_ready") continue
-            return parseObject(synchronized(cipherLock) { secure.decode(text) }).also { require(it.number("v") == 1) }
+            return parseObject(secure.decode(text)).also { require(it.number("v") == 1) }
         }
     }
 
     private fun sendProtected(text: String) {
         val secure = checkNotNull(channel)
         // The record counter and the socket queue must advance together.
-        synchronized(cipherLock) {
-            socketSend(secure.encode(text))
+        synchronized(sendLock) {
+            val record = try {
+                secure.encode(text)
+            } catch (_: IllegalArgumentException) {
+                throw PhoneRequestTooLarge()
+            }
+            socketSend(record)
         }
     }
 
@@ -195,6 +211,7 @@ internal class PhoneRelaySession(
         if (!closed.completeExceptionally(error)) return
         opened.completeExceptionally(error)
         inbox.close(error)
+        pushed.close()
         for (id in pending.keys) pending.remove(id)?.completeExceptionally(error)
     }
 
@@ -202,10 +219,13 @@ internal class PhoneRelaySession(
         end(IOException())
         socket.cancel()
         scope.cancel()
-        synchronized(cipherLock) { channel?.close() }
+        synchronized(sendLock) { channel?.close() }
     }
 
     companion object {
+        private const val INBOX_FRAMES = 1024
+        private const val EVENT_BACKLOG = 4096
+
         fun client(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .pingInterval(5, TimeUnit.SECONDS)

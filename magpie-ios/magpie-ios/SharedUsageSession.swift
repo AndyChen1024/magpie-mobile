@@ -1,18 +1,44 @@
+#if os(iOS) && !DEBUG && !canImport(MagpieShared)
+#error("Release requires MagpieShared. Build :shared:assembleMagpieSharedReleaseXCFramework from this checkout or set MAGPIE_SHARED_XCFRAMEWORK to a compatible XCFramework.")
+#endif
+
 #if os(iOS) && canImport(MagpieShared)
 import Foundation
 @preconcurrency import MagpieShared
 
 final class SharedUsageSession: UsageSession {
     private let controller: UsageController
-    private let transport: SharedUsageTransport
+    private let closeSource: () -> Void
+    private let isPaired: Bool
 
     init(_ credential: UsageCredential, configuration: URLSessionConfiguration = .ephemeral) {
-        transport = SharedUsageTransport(origin: credential.origin, configuration: configuration)
+        let transport = SharedUsageTransport(credential: credential, configuration: configuration)
+        closeSource = transport.close
+        isPaired = false
         let credentials = SharedUsageCredentials(credential)
         controller = UsageController(transport: transport, credentials: credentials)
         if let origin = MagpieShared.UsageOrigin.companion.parse(raw: credential.origin.address) {
             controller.connect(origin: origin)
         }
+    }
+
+    init(source: SharedPairedUsageSource, range: UsageRange, section: UsageSection) {
+        closeSource = source.close
+        isPaired = true
+        controller = UsageController()
+        controller.restoreSource(source: source, period: Self.period(for: range), tab: Self.tab(for: section))
+    }
+
+    private static func period(for range: UsageRange) -> UsagePeriod {
+        switch range {
+        case .today: .today
+        case .week: .week
+        case .month: .month
+        }
+    }
+
+    private static func tab(for section: UsageSection) -> UsageTab {
+        section == .overview ? .overview : .requests
     }
 
     // Avoid the isolated deinit crash on older Swift runtimes (Swift #88036).
@@ -27,7 +53,7 @@ final class SharedUsageSession: UsageSession {
 
     func snapshots() -> AsyncStream<UsageSnapshot> {
         let (stream, continuation) = AsyncStream.makeStream(of: UsageSnapshot.self, bufferingPolicy: .bufferingNewest(1))
-        let observer = SharedUsageObserver(continuation: continuation)
+        let observer = SharedUsageObserver(continuation: continuation, isPaired: isPaired)
         let observation = controller.observe(observer: observer)
         continuation.onTermination = { _ in
             Task { @MainActor in observation.cancel() }
@@ -38,13 +64,9 @@ final class SharedUsageSession: UsageSession {
     func send(_ action: UsageAction) {
         switch action {
         case let .section(section):
-            controller.openTab(tab: section == .overview ? .overview : .requests)
+            controller.openTab(tab: Self.tab(for: section))
         case let .range(range):
-            switch range {
-            case .today: controller.selectPeriod(period: .today)
-            case .week: controller.selectPeriod(period: .week)
-            case .month: controller.selectPeriod(period: .month)
-            }
+            controller.selectPeriod(period: Self.period(for: range))
         case .refresh:
             controller.refresh()
         case .nextPage:
@@ -59,19 +81,21 @@ final class SharedUsageSession: UsageSession {
     }
 
     func close() {
+        closeSource()
         controller.close()
-        transport.close()
     }
 }
 
 nonisolated private final class SharedUsageObserver: NSObject, UsageObserver {
     private let continuation: AsyncStream<UsageSnapshot>.Continuation
+    private let isPaired: Bool
 
-    init(continuation: AsyncStream<UsageSnapshot>.Continuation) {
+    init(continuation: AsyncStream<UsageSnapshot>.Continuation, isPaired: Bool) {
         self.continuation = continuation
+        self.isPaired = isPaired
     }
 
-    func onState(state: UsageState) {
+    func onState(state_ state: UsageState) {
         let range: UsageRange
         switch state.period {
         case .week: range = .week
@@ -126,12 +150,105 @@ nonisolated private final class SharedUsageObserver: NSObject, UsageObserver {
         case .unauthorized, .credential: .unauthorized
         case .forbidden: .forbidden
         case .localPermission: .localNetworkDenied
-        case .network: .network
+        case .network: isPaired ? .pairedNetwork : .network
         case .tls: .trust
         case .redirect: .redirect
         case .invalidData: .invalidData
+        case .deviceNotAuthorized: .deviceNotAuthorized
+        case .usagePermissionDenied: .usagePermissionDenied
+        case .usageUnavailable: .usageUnavailable
+        case .invalidRequest: .invalidRequest
+        case .unsupportedRequest: .unsupportedRequest
         default: .server
         }
+    }
+}
+
+final class SharedPairedUsageSource: NSObject, UsageQuerySource {
+    private let exchange: (String, Data) async throws -> Data
+    private let isCurrent: () -> Bool
+    private let onAuthorizationLost: () -> Void
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var closed = false
+
+    init(
+        exchange: @escaping (String, Data) async throws -> Data,
+        isCurrent: @escaping () -> Bool,
+        onAuthorizationLost: @escaping () -> Void
+    ) {
+        self.exchange = exchange
+        self.isCurrent = isCurrent
+        self.onAuthorizationLost = onAuthorizationLost
+    }
+
+    nonisolated deinit {}
+
+    nonisolated func summary(
+        period: UsagePeriod, completionHandler: @escaping (UsageQueryResult?, (any Error)?) -> Void
+    ) {
+        let parameter = period.parameter
+        Task { @MainActor in
+            send("usage.summary", fields: ["period": parameter], completionHandler: completionHandler)
+        }
+    }
+
+    nonisolated func requests(
+        period: UsagePeriod, offset: Int64, limit: Int32,
+        completionHandler: @escaping (UsageQueryResult?, (any Error)?) -> Void
+    ) {
+        let parameter = period.parameter
+        Task { @MainActor in
+            send("usage.requests", fields: ["period": parameter, "offset": offset, "limit": limit],
+                 completionHandler: completionHandler)
+        }
+    }
+
+    func close() {
+        closed = true
+        for task in tasks.values { task.cancel() }
+    }
+
+    private func send(
+        _ type: String, fields: [String: Any], completionHandler: @escaping (UsageQueryResult?, (any Error)?) -> Void
+    ) {
+        guard !closed, isCurrent() else {
+            completionHandler(UsageQueryResult(body: "", failure: .network), nil)
+            return
+        }
+        let id = UUID()
+        tasks[id] = Task {
+            defer { tasks[id] = nil }
+            completionHandler(await query(type, fields: fields), nil)
+        }
+    }
+
+    private func query(_ type: String, fields: [String: Any]) async -> UsageQueryResult {
+        guard !closed, !Task.isCancelled, isCurrent() else { return failure(.network) }
+        guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return failure(.invalidRequest) }
+        guard let reply = try? await exchange(type, data) else { return failure(.network) }
+        guard !closed, !Task.isCancelled, isCurrent() else { return failure(.network) }
+        guard let result = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] else {
+            return failure(.invalidData)
+        }
+        if let error = result["error"] {
+            switch error as? String {
+            case "device_not_authorized":
+                onAuthorizationLost()
+                return failure(.deviceNotAuthorized)
+            case "usage_permission_denied": return failure(.usagePermissionDenied)
+            case "usage_unavailable": return failure(.usageUnavailable)
+            case "invalid_request": return failure(.invalidRequest)
+            case "unsupported_request": return failure(.unsupportedRequest)
+            default: return failure(.invalidData)
+            }
+        }
+        guard let usage = result["usage"] as? [String: Any],
+              let body = try? JSONSerialization.data(withJSONObject: usage) else { return failure(.invalidData) }
+        return UsageQueryResult(body: String(decoding: body, as: UTF8.self), failure: nil)
+    }
+
+    private func failure(_ failure: UsageFailure) -> UsageQueryResult {
+        UsageQueryResult(body: "", failure: failure)
     }
 }
 
@@ -154,8 +271,9 @@ private final class SharedUsageTransport: NSObject, UsageTransport {
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var closed = false
 
-    init(origin: UsageOrigin, configuration: URLSessionConfiguration) {
-        transport = UsageHTTPTransport(origin: origin, configuration: configuration)
+    init(credential: UsageCredential, configuration: URLSessionConfiguration) {
+        transport = UsageHTTPTransport(origin: credential.origin, configuration: configuration,
+                                       certificateDER: credential.certificateDER)
     }
 
     nonisolated deinit {}

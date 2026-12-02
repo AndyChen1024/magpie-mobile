@@ -52,8 +52,27 @@
     <ul id="devices"></ul>
   </section>
 
+  <details class="optional-settings">
+    <summary>可选设置 · Codex 访问</summary>
+    <p id="codex-status" data-status="off" role="status">未允许</p>
+    <p id="codex-detail"></p>
+    <div class="actions">
+      <button id="codex-enable" type="button" hidden>允许手机使用 Codex</button>
+      <button id="codex-disable" type="button" hidden>关闭 Codex 访问</button>
+    </div>
+  </details>
+
   <p id="notice" role="status"></p>
 </main>
+<dialog id="confirm-codex" aria-labelledby="confirm-codex-title">
+  <h2 id="confirm-codex-title">允许手机使用 Codex</h2>
+  <p>已授权的手机将能查看这台 Mac 上的 Codex 会话标题和历史，并向选中的会话发送追问。</p>
+  <p>追问在只读沙箱中执行，不能写文件或联网，审批请求一律拒绝。Codex 仍可读取你在这台 Mac 上能读取的文件，内容会发给模型并显示在手机上。</p>
+  <div class="actions">
+    <button id="keep-codex-off" type="button" autofocus>暂不开启</button>
+    <button id="allow-codex" type="button">允许</button>
+  </div>
+</dialog>
 <dialog id="confirm-revoke" aria-labelledby="confirm-title">
   <h2 id="confirm-title">撤销设备权限</h2>
   <p id="confirm-label"></p>

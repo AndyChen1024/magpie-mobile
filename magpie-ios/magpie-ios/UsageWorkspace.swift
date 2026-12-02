@@ -32,8 +32,20 @@ nonisolated enum UsageSection: CaseIterable, Sendable {
     }
 }
 
+nonisolated enum UsageSource: String, CaseIterable, Sendable {
+    case paired, manual
+
+    var title: String {
+        switch self {
+        case .paired: String(localized: "Paired Mac")
+        case .manual: String(localized: "Manual HTTPS")
+        }
+    }
+}
+
 nonisolated enum UsageIssue: Equatable, Sendable {
     case keyRestricted, unauthorized, forbidden, localNetworkDenied, network, trust, redirect, invalidData, server
+    case pairedNetwork, deviceNotAuthorized, usagePermissionDenied, usageUnavailable, invalidRequest, unsupportedRequest
 
     var title: String {
         switch self {
@@ -46,6 +58,12 @@ nonisolated enum UsageIssue: Equatable, Sendable {
         case .redirect: String(localized: "The gateway redirected the request")
         case .invalidData: String(localized: "Invalid usage data")
         case .server: String(localized: "Gateway unavailable")
+        case .pairedNetwork: String(localized: "Mac connection failed")
+        case .deviceNotAuthorized: String(localized: "Phone authorization expired")
+        case .usagePermissionDenied: String(localized: "Usage access required")
+        case .usageUnavailable: String(localized: "Gateway unavailable")
+        case .invalidRequest: String(localized: "Usage request rejected")
+        case .unsupportedRequest: String(localized: "Paired usage unsupported")
         }
     }
 
@@ -60,6 +78,12 @@ nonisolated enum UsageIssue: Equatable, Sendable {
         case .redirect: String(localized: "Enter the Magpie gateway's HTTPS address in Connection Settings.")
         case .invalidData: String(localized: "Check the Magpie version on the host, then try again.")
         case .server: String(localized: "Check the Magpie gateway on your Mac, then try again.")
+        case .pairedNetwork: String(localized: "Could not load usage over the Mac connection. Check that the Mac is online and try again.")
+        case .deviceNotAuthorized: String(localized: "This phone is no longer authorized. Open Connect Phone to pair with the Mac again.")
+        case .usagePermissionDenied: String(localized: "On your Mac, open Connect Phone in Magpie and approve usage access for this phone, then retry here.")
+        case .usageUnavailable: String(localized: "Usage is unavailable on the paired Mac. Check the Magpie gateway on the Mac and retry.")
+        case .invalidRequest: String(localized: "The Mac rejected this usage request.")
+        case .unsupportedRequest: String(localized: "This Mac does not support usage over the phone connection. Update Magpie on your Mac or choose Manual HTTPS.")
         }
     }
 }
@@ -123,6 +147,7 @@ final class UsageWorkspace: ObservableObject {
     typealias OriginParser = @MainActor (String) throws -> UsageOrigin
 
     @Published private(set) var origin: UsageOrigin?
+    @Published private(set) var hasSavedCertificate = false
     @Published private(set) var range = UsageRange.today
     @Published private(set) var section = UsageSection.overview
     @Published private(set) var snapshot = UsageSnapshot(range: .today)
@@ -136,6 +161,9 @@ final class UsageWorkspace: ObservableObject {
     private let makeSession: SessionFactory?
     private let parseOrigin: OriginParser
     private var session: (any UsageSession)?
+    private var source = UsageSource.manual
+    private(set) var pairedIdentity: ObjectIdentifier?
+    private var isPairedSessionCurrent: (() -> Bool)?
     private var hasRestored = false
 
     init(
@@ -153,13 +181,43 @@ final class UsageWorkspace: ObservableObject {
     // Avoid the isolated deinit crash on older Swift runtimes (Swift #88036).
     nonisolated deinit {}
 
+    func activateManual() {
+        if source != .manual {
+            source = .manual
+            pairedIdentity = nil
+            isPairedSessionCurrent = nil
+            replaceSession(resetSelection: false) { nil }
+        }
+        restoreIfNeeded()
+    }
+
+    func bindPaired(
+        identity: ObjectIdentifier?,
+        isCurrent: @escaping () -> Bool,
+        makeSession: () -> (any UsageSession)?
+    ) {
+        guard source != .paired || pairedIdentity != identity else { return }
+        source = .paired
+        pairedIdentity = identity
+        isPairedSessionCurrent = isCurrent
+        hasRestored = false
+        storageIssue = nil
+        replaceSession(resetSelection: false) { identity == nil ? nil : makeSession() }
+    }
+
     func restoreIfNeeded() {
-        guard !hasRestored, let makeSession else { return }
+        guard source == .manual, !hasRestored, let makeSession else { return }
         hasRestored = true
         storageIssue = nil
         do {
             if let credential = try store.read() {
-                begin(credential, makeSession: makeSession)
+                replaceSession(origin: credential.origin, hasCertificate: credential.certificateDER != nil,
+                               resetSelection: false) {
+                    let restored = makeSession(credential)
+                    if range != .today { restored.send(.range(range)) }
+                    if section != .overview { restored.send(.section(section)) }
+                    return restored
+                }
             }
         } catch {
             storageIssue = .secureStorage
@@ -171,15 +229,20 @@ final class UsageWorkspace: ObservableObject {
         restoreIfNeeded()
     }
 
-    func connect(address: String, key: String) throws {
+    func connect(address: String, key: String, certificate: GatewayCertificate? = nil,
+                 keepSavedCertificate: Bool = true) throws {
         let candidate = try parseOrigin(address)
         guard let makeSession else { throw UsageConnectionError.unavailable }
-        let credential: UsageCredential
-        if key.isEmpty, let saved = try store.read(), saved.origin == candidate {
-            credential = saved
+        let saved: UsageCredential?
+        if key.isEmpty {
+            saved = try store.read()
         } else {
-            credential = try UsageCredential(origin: candidate, key: key)
+            saved = keepSavedCertificate ? try? store.read() : nil
         }
+        let sameOrigin = saved?.origin == candidate ? saved : nil
+        let selectedKey = key.isEmpty ? sameOrigin?.key ?? "" : key
+        let certificateDER = certificate?.der ?? (keepSavedCertificate ? sameOrigin?.certificateDER : nil)
+        let credential = try UsageCredential(origin: candidate, key: selectedKey, certificateDER: certificateDER)
         try store.save(credential)
         hasRestored = true
         storageIssue = nil
@@ -190,18 +253,14 @@ final class UsageWorkspace: ObservableObject {
         try store.clear()
         hasRestored = true
         storageIssue = nil
-        session?.close()
-        session = nil
-        origin = nil
-        resetSelection()
-        observationID = UUID()
+        replaceSession { nil }
     }
 
     func observe() async {
         guard let session else { return }
         let id = observationID
         for await state in session.snapshots() {
-            guard !Task.isCancelled, id == observationID else { return }
+            guard !Task.isCancelled, id == observationID, isPairedSessionCurrent?() != false else { return }
             if state.range == range { snapshot = state }
         }
     }
@@ -232,16 +291,24 @@ final class UsageWorkspace: ObservableObject {
     }
 
     private func begin(_ credential: UsageCredential, makeSession: SessionFactory) {
-        session?.close()
-        origin = credential.origin
-        resetSelection()
-        session = makeSession(credential)
-        observationID = UUID()
+        replaceSession(origin: credential.origin, hasCertificate: credential.certificateDER != nil) {
+            makeSession(credential)
+        }
     }
 
-    private func resetSelection() {
-        range = .today
-        section = .overview
-        snapshot = UsageSnapshot(range: .today)
+    private func replaceSession(
+        origin: UsageOrigin? = nil, hasCertificate: Bool = false, resetSelection: Bool = true,
+        makeSession: () -> (any UsageSession)?
+    ) {
+        session?.close()
+        self.origin = origin
+        hasSavedCertificate = hasCertificate
+        if resetSelection {
+            range = .today
+            section = .overview
+        }
+        snapshot = UsageSnapshot(range: range)
+        session = makeSession()
+        observationID = UUID()
     }
 }

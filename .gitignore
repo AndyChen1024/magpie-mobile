@@ -16,3 +16,4 @@ build/
 *.mobileprovision
 .env
 .env.local
+.alma-snapshots

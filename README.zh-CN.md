@@ -49,6 +49,7 @@
 | [移动端工程架构](docs/architecture.md) | 系统边界、双端工程结构、KMP 组件调用与用量数据流 |
 | [移动端 UI 设计](docs/mobile-ui.md) | 页面地图、手机布局、用量详情与远程会话扩展线框 |
 | [Git 工作流与发布规范](docs/git-workflow.md) | Magpie 上游实践、主干集成、双端验收和发布 |
+| [Magpie 插件发现与安装](docs/research/magpie-plugin-discovery.md) | 「连接手机」上架条件、清单示例与安装验收 |
 | [工程原则（讨论稿）](docs/CONSTITUTION.md) | 跨端职责、接口权限和验收原则 |
 | [Agent 工作约定](AGENTS.md) | 仓库改动、验证和协作约定 |
 
@@ -63,6 +64,8 @@
 在同一局域网查看用量时，手机直接访问 Magpie HTTPS 网关，无需中继。开发版的「连接手机」已能经测试中继扫码配对并读取 Mac 名称。家庭 Wi-Fi 下扫码直连 Mac 服务仍是设计目标。[Mac 插件与本地复现](magpie-plugin/README.md)
 
 跨网续聊计划使用项目方运营的 Paseo Relay。中继转发手机与主机之间的端到端加密消息，Agent 在用户的主机上执行任务。中继入口地址可供客户端连接，Mac 单独验证设备授权。完整配对码含一次性授权票据，请仅交给要配对的设备。[Paseo Relay 开源项目](https://github.com/getpaseo/paseo-relay)
+
+Paseo 与 T3 Code 的跨网连接对照、Magpie 内测方案及真机验收场景见[手机跨网访问与公网中继调研](docs/research/cross-network-relay.md)。
 
 ## 许可证
 

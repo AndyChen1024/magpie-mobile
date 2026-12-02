@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import Foundation
 import XCTest
@@ -128,6 +129,106 @@ final class PhoneConnectionTests: XCTestCase {
         XCTAssertEqual(workspace.status, .authorizationExpired)
         workspace.reconnect()
         XCTAssertEqual(workspace.status, .authorizationExpired)
+    }
+
+    @MainActor
+    func testResultsRouteByIDWhileEventsStayOrderedAndDoNotReplay() async throws {
+        let inbox = PhoneRelayInbox()
+        defer { inbox.close(PhoneConnectionError.unreachable) }
+        let usage = await register("usage", with: inbox)
+        let codex = await register("codex", with: inbox)
+        let first = Data(#"{"v":1,"type":"event","event":"codex.turn","seq":1}"#.utf8)
+        let second = Data(#"{"v":1,"type":"event","event":"codex.turn","seq":2}"#.utf8)
+        let allowed = Data(#"{"v":1,"type":"result","id":"codex","status":"ready"}"#.utf8)
+        let denied = Data(#"{"v":1,"type":"result","id":"usage","error":"usage_not_allowed"}"#.utf8)
+
+        var events: [Data] = []
+        let subscription = inbox.events.sink { events.append($0) }
+        defer { subscription.cancel() }
+        try inbox.route(first)
+        try inbox.route(allowed)
+        XCTAssertTrue(inbox.isPending("usage"))
+        XCTAssertFalse(inbox.isPending("codex"))
+        var laterEvents: [Data] = []
+        let laterSubscription = inbox.events.sink { laterEvents.append($0) }
+        defer { laterSubscription.cancel() }
+        try inbox.route(denied)
+        try inbox.route(second)
+        let usageReply = try await usage.value
+        let codexReply = try await codex.value
+        XCTAssertEqual(usageReply, denied)
+        XCTAssertEqual(codexReply, allowed)
+        XCTAssertEqual(events, [first, second])
+        XCTAssertEqual(laterEvents, [second])
+    }
+
+    @MainActor
+    func testTimedOutReplyIsIgnoredAndDisconnectFinishesOtherRequests() async throws {
+        let inbox = PhoneRelayInbox()
+        defer { inbox.close(PhoneConnectionError.unreachable) }
+        let timedOut = await register("expired", with: inbox, timeout: 0.01)
+        let other = await register("other", with: inbox)
+        do {
+            _ = try await timedOut.value
+            XCTFail("The request should time out")
+        } catch {
+            XCTAssertEqual(error as? PhoneConnectionError, .requestTimedOut)
+        }
+        XCTAssertFalse(inbox.isPending("expired"))
+        try inbox.route(Data(#"{"v":1,"type":"result","id":"expired"}"#.utf8))
+        XCTAssertTrue(inbox.isPending("other"))
+        inbox.close(PhoneConnectionError.unreachable)
+        do {
+            _ = try await other.value
+            XCTFail("The pending request should fail on disconnect")
+        } catch {
+            XCTAssertEqual(error as? PhoneConnectionError, .unreachable)
+        }
+        XCTAssertFalse(inbox.isPending("other"))
+    }
+
+    @MainActor
+    func testCancelledScanAndInvalidReplacementKeepTheOfflinePairing() throws {
+        let store = PhoneIdentityStore(service: "tests.phone.\(UUID())")
+        defer { try? store.clear() }
+        var identity = PhoneIdentityStore.Identity()
+        identity.offer = offerForTest()
+        try store.save(identity)
+        let workspace = PhoneWorkspace(store: store)
+        defer { workspace.backgrounded() }
+        workspace.foregrounded()
+        workspace.backgrounded()
+        XCTAssertEqual(workspace.status, .disconnected)
+        XCTAssertTrue(workspace.beginScan())
+        workspace.foregrounded()
+        workspace.reconnect()
+        XCTAssertEqual(workspace.status, .disconnected)
+        workspace.finishScan(nil)
+        workspace.finishScan("late scanner callback")
+        XCTAssertNil(workspace.failure)
+        workspace.pair(using: "invalid replacement")
+        XCTAssertEqual(workspace.failure, .invalidLink)
+        XCTAssertEqual(workspace.status, .disconnected)
+        XCTAssertEqual(workspace.pairedHostIdentity, identity.offer?.hostIdentity)
+        XCTAssertNil(workspace.session)
+        let retained = try XCTUnwrap(store.read())
+        XCTAssertEqual(retained.offer, identity.offer)
+        XCTAssertTrue(retained.privateKey == identity.privateKey)
+        XCTAssertFalse(retained.requiresPairing)
+    }
+
+    @MainActor
+    private func register(_ id: String, with inbox: PhoneRelayInbox, timeout: TimeInterval = 8) async -> Task<Data, Error> {
+        let registration = AsyncStream<Void>.makeStream()
+        let task = Task {
+            try await withCheckedThrowingContinuation { reply in
+                inbox.expect(id, timeout: timeout, continuation: reply)
+                registration.continuation.finish()
+            }
+        }
+        var ready = registration.stream.makeAsyncIterator()
+        _ = await ready.next()
+        return task
     }
 
     private func offerForTest(endpoint: String = "relay.example:443", useTLS: Bool = true) -> PhoneOffer {

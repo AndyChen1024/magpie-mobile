@@ -47,14 +47,16 @@ nonisolated enum UsageConnectionError: LocalizedError {
 nonisolated struct UsageCredential {
     let origin: UsageOrigin
     let key: String
+    let certificateDER: Data?
 
-    init(origin: UsageOrigin, key: String) throws {
+    init(origin: UsageOrigin, key: String, certificateDER: Data? = nil) throws {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.unicodeScalars.allSatisfy({ (33...126).contains($0.value) }) else {
             throw UsageConnectionError.invalidKey
         }
         self.origin = origin
         self.key = trimmed
+        self.certificateDER = certificateDER
     }
 }
 
@@ -66,6 +68,14 @@ protocol UsageCredentialStore {
 
 struct UsageKeychain: UsageCredentialStore {
     var service = "mingyuan.magpie-ios.usage-connection"
+
+    private struct StoredCredential: Codable {
+        let key: String
+        let certificate: Data
+    }
+
+    // The old record contains only a printable ASCII key. A zero byte distinguishes the new record.
+    private static let recordMarker: UInt8 = 0
 
     private var query: [String: Any] {
         var item: [String: Any] = [
@@ -90,19 +100,32 @@ struct UsageKeychain: UsageCredentialStore {
               let item = result as? [String: Any],
               let address = item[kSecAttrAccount as String] as? String,
               let data = item[kSecValueData as String] as? Data,
-              let key = String(data: data, encoding: .utf8),
-              let origin = try? UsageOrigin(address),
-              let credential = try? UsageCredential(origin: origin, key: key)
+              let origin = try? UsageOrigin(address)
         else { throw UsageConnectionError.secureStorage }
-        return credential
+        do {
+            if data.first == Self.recordMarker {
+                let record = try JSONDecoder().decode(StoredCredential.self, from: Data(data.dropFirst()))
+                return try UsageCredential(origin: origin, key: record.key, certificateDER: record.certificate)
+            }
+            return try UsageCredential(origin: origin, key: String(decoding: data, as: UTF8.self))
+        } catch {
+            throw UsageConnectionError.secureStorage
+        }
     }
 
     func save(_ credential: UsageCredential) throws {
+        let data: Data
+        if let certificate = credential.certificateDER {
+            let record = StoredCredential(key: credential.key, certificate: certificate)
+            data = Data([Self.recordMarker]) + (try JSONEncoder().encode(record))
+        } else {
+            data = Data(credential.key.utf8)
+        }
         let values: [String: Any] = [
             kSecAttrAccount as String: credential.origin.address,
-            kSecValueData as String: Data(credential.key.utf8),
+            kSecValueData as String: data,
         ]
-        // Keep one active connection. Updating replaces both its origin and key in one item.
+        // Replace the origin, key and certificate together.
         let updated = SecItemUpdate(query as CFDictionary, values as CFDictionary)
         if updated == errSecSuccess { return }
         guard updated == errSecItemNotFound else { throw UsageConnectionError.secureStorage }

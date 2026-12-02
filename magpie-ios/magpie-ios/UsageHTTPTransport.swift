@@ -1,5 +1,7 @@
 import Foundation
 import Network
+import os
+import Security
 
 nonisolated enum UsageTransportError: Error {
     case network, localPermission, tls, redirect, invalidResponse
@@ -13,10 +15,12 @@ nonisolated struct UsageHTTPResponse {
 struct UsageHTTPTransport {
     let origin: UsageOrigin
     private let configuration: URLSessionConfiguration
+    private let certificateDER: Data?
 
-    init(origin: UsageOrigin, configuration: URLSessionConfiguration = .ephemeral) {
+    init(origin: UsageOrigin, configuration: URLSessionConfiguration = .ephemeral, certificateDER: Data? = nil) {
         self.origin = origin
         self.configuration = configuration
+        self.certificateDER = certificateDER
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -38,7 +42,8 @@ struct UsageHTTPTransport {
         var request = URLRequest(url: url)
         request.setValue(authorization, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let session = URLSession(configuration: configuration, delegate: RejectRedirects(), delegateQueue: nil)
+        let delegate = UsageRequestDelegate(origin: origin, certificateDER: certificateDER)
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         let data: Data
@@ -46,6 +51,8 @@ struct UsageHTTPTransport {
         do {
             (data, response) = try await session.data(for: request)
         } catch let error as URLError {
+            try Task.checkCancellation()
+            if delegate.didRejectTrust { throw UsageTransportError.tls }
             switch error.code {
             case .cancelled:
                 throw CancellationError()
@@ -98,7 +105,42 @@ struct UsageHTTPTransport {
     }
 }
 
-nonisolated private final class RejectRedirects: NSObject, URLSessionTaskDelegate {
+nonisolated private final class UsageRequestDelegate: NSObject, URLSessionTaskDelegate {
+    private let origin: UsageOrigin
+    private let certificateDER: Data?
+    private let rejectedTrust = OSAllocatedUnfairLock(initialState: false)
+
+    var didRejectTrust: Bool { rejectedTrust.withLock { $0 } }
+
+    init(origin: UsageOrigin, certificateDER: Data?) {
+        self.origin = origin
+        self.certificateDER = certificateDER
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        let space = challenge.protectionSpace
+        guard let certificateDER, space.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        let brackets = CharacterSet(charactersIn: "[]")
+        let host = space.host.trimmingCharacters(in: brackets)
+        let expectedHost = origin.url.host(percentEncoded: false)?.trimmingCharacters(in: brackets)
+        guard space.protocol == "https", space.port == (origin.url.port ?? 443),
+              expectedHost?.caseInsensitiveCompare(host) == .orderedSame,
+              let trust = space.serverTrust,
+              let certificate = try? GatewayCertificate(certificateDER), certificate.evaluates(trust, host: host) else {
+            rejectedTrust.withLock { $0 = true }
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,

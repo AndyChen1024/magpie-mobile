@@ -2023,6 +2023,1086 @@
           }
         }
       }
+    },
+    "Ask a follow-up" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入追问"
+          }
+        }
+      }
+    },
+    "Asking your Mac what it received…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在向 Mac 查询收到的内容…"
+          }
+        }
+      }
+    },
+    "Back" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回"
+          }
+        }
+      }
+    },
+    "Changed files" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修改了文件"
+          }
+        }
+      }
+    },
+    "Check again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再次查询"
+          }
+        }
+      }
+    },
+    "Checking Codex on your Mac…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查 Mac 上的 Codex…"
+          }
+        }
+      }
+    },
+    "Codex access is turned off on your Mac. Turn it on for Connect Phone on the Mac, then refresh." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 尚未开启 Codex 访问。请在 Mac 上为「连接手机」开启后再刷新。"
+          }
+        }
+      }
+    },
+    "Codex could not complete this turn." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 未能完成本轮。"
+          }
+        }
+      }
+    },
+    "Codex is replying…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 正在回复…"
+          }
+        }
+      }
+    },
+    "Codex never received this message. Nothing was run." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 没有收到这条消息，未执行任何操作。"
+          }
+        }
+      }
+    },
+    "Codex on your Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 上的 Codex"
+          }
+        }
+      }
+    },
+    "Codex on your Mac reported a problem." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 上的 Codex 报告了问题。"
+          }
+        }
+      }
+    },
+    "Codex reported: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 报告：%1$@"
+          }
+        }
+      }
+    },
+    "Codex took too long and was stopped." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 运行时间过长，已被停止。"
+          }
+        }
+      }
+    },
+    "Codex tried to use a tool that phone sessions do not allow, so the turn was stopped." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 试图使用手机会话不允许的工具，本轮已停止。"
+          }
+        }
+      }
+    },
+    "Codex was not found on your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Mac 上找不到 Codex。"
+          }
+        }
+      }
+    },
+    "Completed. Updating history…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已完成，正在更新历史…"
+          }
+        }
+      }
+    },
+    "Could not load Codex sessions from your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法从 Mac 读取 Codex 会话。"
+          }
+        }
+      }
+    },
+    "Could not load usage over the Mac connection. Check that the Mac is online and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能通过 Mac 连接读取用量。请确认 Mac 在线后重试。"
+          }
+        }
+      }
+    },
+    "Could not reach your Mac. Check again once it is connected." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法连接 Mac。连接恢复后请再次查询。"
+          }
+        }
+      }
+    },
+    "Could not save the follow-up on this phone, so it was not sent. If you sent one earlier, check the session before sending again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在手机上保存这条追问，因此没有发送。如果之前发送过，请先查看会话再重发。"
+          }
+        }
+      }
+    },
+    "Declined an approval request: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已拒绝一项审批请求：%1$@"
+          }
+        }
+      }
+    },
+    "Delivery unknown. The reply from your Mac was lost. This message was not sent again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送达情况未知。Mac 的回执丢失，这条消息没有被再次发送。"
+          }
+        }
+      }
+    },
+    "Did not complete. %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未完成。%1$@"
+          }
+        }
+      }
+    },
+    "Discard" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放弃"
+          }
+        }
+      }
+    },
+    "Dismiss" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "知道了"
+          }
+        }
+      }
+    },
+    "Earlier part not loaded" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前文尚未加载"
+          }
+        }
+      }
+    },
+    "Edit and resend" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑后重发"
+          }
+        }
+      }
+    },
+    "Follow-up message" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追问内容"
+          }
+        }
+      }
+    },
+    "Interrupted. %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已中断。%1$@"
+          }
+        }
+      }
+    },
+    "Load earlier messages" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加载更早的消息"
+          }
+        }
+      }
+    },
+    "Load more" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加载更多"
+          }
+        }
+      }
+    },
+    "Loading history…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在读取历史…"
+          }
+        }
+      }
+    },
+    "Loading sessions…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在读取会话…"
+          }
+        }
+      }
+    },
+    "Mac connection failed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 连接失败"
+          }
+        }
+      }
+    },
+    "Manual HTTPS" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手动 HTTPS"
+          }
+        }
+      }
+    },
+    "No Codex sessions on this Mac yet." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 上还没有 Codex 会话。"
+          }
+        }
+      }
+    },
+    "No reply from your Mac. Check the connection and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 没有回应。请检查连接后重试。"
+          }
+        }
+      }
+    },
+    "Not connected to your Mac. It reconnects from Connect Phone." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未连上 Mac。可在「连接手机」查看重连状态。"
+          }
+        }
+      }
+    },
+    "On your Mac, open Connect Phone in Magpie and approve usage access for this phone, then retry here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 Mac 的 Magpie 中打开「连接手机」，批准此手机查看用量，再回到这里重试。"
+          }
+        }
+      }
+    },
+    "One follow-up is still open. Tap to review it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一条追问尚未了结，点按查看。"
+          }
+        }
+      }
+    },
+    "Open Connect Phone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开「连接手机」"
+          }
+        }
+      }
+    },
+    "Pair a Mac in More → Connect Phone to see its Codex sessions here. The list below is demo data." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「更多 → 连接手机」配对 Mac 后，这里会显示它的 Codex 会话。下方列表是演示数据。"
+          }
+        }
+      }
+    },
+    "Pair this phone with your Mac to view usage." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将此手机与 Mac 配对后即可查看用量。"
+          }
+        }
+      }
+    },
+    "Paired Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已配对 Mac"
+          }
+        }
+      }
+    },
+    "Paired usage unsupported" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Mac 不支持配对用量"
+          }
+        }
+      }
+    },
+    "Phone authorization expired" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手机授权已失效"
+          }
+        }
+      }
+    },
+    "Ran %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "执行了 %1$@"
+          }
+        }
+      }
+    },
+    "Read-only from this phone. Codex runs in a read-only sandbox with no network access. Approval requests are declined automatically, so it cannot change files." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手机端只读。Codex 在只读沙箱中运行，不能联网。审批请求会被自动拒绝，因此不会改动文件。"
+          }
+        }
+      }
+    },
+    "Received by your Mac. Starting Codex…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 已收到，正在启动 Codex…"
+          }
+        }
+      }
+    },
+    "Retrying. %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在重试。%1$@"
+          }
+        }
+      }
+    },
+    "Running" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行中"
+          }
+        }
+      }
+    },
+    "Scan Again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新扫码"
+          }
+        }
+      }
+    },
+    "Send" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送"
+          }
+        }
+      }
+    },
+    "Send again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新发送"
+          }
+        }
+      }
+    },
+    "Sending…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在发送…"
+          }
+        }
+      }
+    },
+    "Settle the open follow-up before sending another." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先了结尚未完成的追问，再发送新的。"
+          }
+        }
+      }
+    },
+    "Something went wrong (%@)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出现问题（%1$@）。"
+          }
+        }
+      }
+    },
+    "Stopped at a tool phone sessions do not allow: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遇到手机会话不允许的工具，已停止：%1$@"
+          }
+        }
+      }
+    },
+    "The Connect Phone plugin on this Mac does not offer Codex sessions. Update the plugin on the Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 的「连接手机」插件不提供 Codex 会话。请在 Mac 上更新插件。"
+          }
+        }
+      }
+    },
+    "The Mac didn’t reply in time. Try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 响应超时，请重试。"
+          }
+        }
+      }
+    },
+    "The Mac rejected this usage request." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 拒绝了此次用量请求。"
+          }
+        }
+      }
+    },
+    "The Mac service restarted while Codex was replying." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 回复期间，Mac 上的服务重启了。"
+          }
+        }
+      }
+    },
+    "The paired Mac is offline." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已配对的 Mac 当前离线。"
+          }
+        }
+      }
+    },
+    "The reply from your Mac was too large to show." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 的回复过大，无法显示。"
+          }
+        }
+      }
+    },
+    "The reply is too long to stream. The rest is in the session history." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回复过长，无法继续流式显示。其余内容见会话历史。"
+          }
+        }
+      }
+    },
+    "This Mac does not support usage over the phone connection. Update Magpie on your Mac or choose Manual HTTPS." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Mac 不支持通过手机连接查看用量。请更新 Mac 上的 Magpie，或选择「手动 HTTPS」。"
+          }
+        }
+      }
+    },
+    "This follow-up is more than 7 days old and can no longer be checked. Review the session before sending it again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这条追问已超过 7 天，无法再查询结果。重发前请先查看会话。"
+          }
+        }
+      }
+    },
+    "This message cannot be sent as written. Edit it and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这条消息无法按当前内容发送。请修改后重试。"
+          }
+        }
+      }
+    },
+    "This message is too long to send in one piece. Shorten it and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这条消息太长，无法一次发送。请缩短后重试。"
+          }
+        }
+      }
+    },
+    "This phone is no longer authorized on your Mac. Pair again in Connect Phone." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台手机在 Mac 上的授权已失效。请在「连接手机」重新配对。"
+          }
+        }
+      }
+    },
+    "This phone is no longer authorized on your Mac. Pair again in Connect Phone. The list below is demo data." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台手机在 Mac 上的授权已失效。请在「连接手机」重新配对。下方列表是演示数据。"
+          }
+        }
+      }
+    },
+    "This phone is no longer authorized. Open Connect Phone to pair with the Mac again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此手机的授权已失效。请打开「连接手机」，重新与 Mac 配对。"
+          }
+        }
+      }
+    },
+    "This request is too large for the relay." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这条请求过大，无法通过中继发送。"
+          }
+        }
+      }
+    },
+    "This session has no messages yet." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个会话还没有消息。"
+          }
+        }
+      }
+    },
+    "This session is busy on your Mac. Wait until it finishes, then send again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个会话正在 Mac 上运行。请等它结束后再发送。"
+          }
+        }
+      }
+    },
+    "This session no longer exists on your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个会话在 Mac 上已不存在。"
+          }
+        }
+      }
+    },
+    "Too long: %lld of %lld bytes." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容过长：%1$lld / %2$lld 字节。"
+          }
+        }
+      }
+    },
+    "Turn failed. %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本轮失败。%1$@"
+          }
+        }
+      }
+    },
+    "Turn in progress on your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本轮正在 Mac 上进行。"
+          }
+        }
+      }
+    },
+    "Turn interrupted. %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本轮已中断。%1$@"
+          }
+        }
+      }
+    },
+    "Untitled session" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未命名会话"
+          }
+        }
+      }
+    },
+    "Usage Source" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用量来源"
+          }
+        }
+      }
+    },
+    "Usage access required" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要用量访问权限"
+          }
+        }
+      }
+    },
+    "Usage is unavailable on the paired Mac. Check the Magpie gateway on the Mac and retry." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已配对的 Mac 暂时无法提供用量。请检查 Mac 上的 Magpie 网关后重试。"
+          }
+        }
+      }
+    },
+    "Usage request rejected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用量请求被拒"
+          }
+        }
+      }
+    },
+    "Used tool %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用了工具 %1$@"
+          }
+        }
+      }
+    },
+    "Waiting for the connection to your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待与 Mac 的连接。"
+          }
+        }
+      }
+    },
+    "Your Mac already has a different follow-up under this id. Edit it and send it as a new message." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 上已有内容不同的同编号追问。请修改后作为新消息发送。"
+          }
+        }
+      }
+    },
+    "Your Mac cannot record more follow-ups right now. Try again later." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 暂时无法记录更多追问。请稍后再试。"
+          }
+        }
+      }
+    },
+    "Your Mac could not confirm the read-only restrictions, so nothing was run." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 无法确认只读限制已生效，因此没有执行。"
+          }
+        }
+      }
+    },
+    "Your Mac could not record this follow-up, so nothing was run." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 无法记录这条追问，因此没有执行。"
+          }
+        }
+      }
+    },
+    "Your Mac could not tell whether Codex received this message. Check the session before sending it again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 无法确定 Codex 是否收到这条消息。重发前请先查看会话。"
+          }
+        }
+      }
+    },
+    "Your Mac has no record of this message, so Codex did not run it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 没有这条消息的记录，Codex 没有执行它。"
+          }
+        }
+      }
+    },
+    "Your Mac is already running other phone follow-ups. Try again shortly." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 正在处理其他手机追问。请稍后再试。"
+          }
+        }
+      }
+    },
+    "Your Mac no longer has a record of this follow-up. Check the session history." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 已没有这条追问的记录。请查看会话历史。"
+          }
+        }
+      }
+    },
+    "Choose a CA certificate authorized to sign certificates." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择具有证书签发权限的 CA 证书。"
+          }
+        }
+      }
+    },
+    "Choose a certificate file between 1 byte and 16 KiB." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择大小为 1 字节到 16 KiB 的证书文件。"
+          }
+        }
+      }
+    },
+    "Choose a certificate from a file." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请从文件中选择证书。"
+          }
+        }
+      }
+    },
+    "Choose a file containing one X.509 certificate in PEM or DER format." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择仅包含一张 X.509 证书的 PEM 或 DER 文件。"
+          }
+        }
+      }
+    },
+    "Could not read the CA certificate file." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取 CA 证书文件。"
+          }
+        }
+      }
+    },
+    "Gateway CA" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网关 CA"
+          }
+        }
+      }
+    },
+    "If your gateway uses a private certificate authority, import its CA file. This certificate applies only to the gateway address above." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果网关使用私有证书颁发机构，请导入它的 CA 文件。此证书仅用于上方的网关地址。"
+          }
+        }
+      }
+    },
+    "Import CA" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导入 CA"
+          }
+        }
+      }
+    },
+    "Remove CA" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 CA"
+          }
+        }
+      }
+    },
+    "Replace CA" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更换 CA"
+          }
+        }
+      }
+    },
+    "The CA certificate is expired or is not yet valid." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA 证书已过期或尚未生效。"
+          }
+        }
+      }
+    },
+    "Use a Magpie gateway with local network sharing enabled. When you change hosts, enter the key for the new host." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择已开启局域网共享的 Magpie 网关。更换主机时，请输入新主机的密钥。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

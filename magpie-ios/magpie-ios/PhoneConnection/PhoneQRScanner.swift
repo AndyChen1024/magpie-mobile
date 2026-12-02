@@ -4,10 +4,10 @@ import SwiftUI
 import UIKit
 
 struct PhoneQRScannerSheet: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var canScan = false
     @State private var cameraUnavailable = false
+    let onCancel: () -> Void
     let onScan: (String) -> Void
 
     var body: some View {
@@ -36,7 +36,7 @@ struct PhoneQRScannerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", action: onCancel)
                 }
             }
         }

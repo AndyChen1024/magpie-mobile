@@ -4,6 +4,7 @@ import Foundation
 nonisolated enum PhoneConnectionError: Error, Equatable {
     case invalidLink, tlsRequired, invalidPairing, unreachable
     case invalidChannel, invalidResponse, notAuthorized, deviceLimit, secureStorage
+    case requestTooLarge, requestTimedOut
 }
 
 nonisolated struct PhoneOffer: Codable, Equatable {
@@ -17,6 +18,9 @@ nonisolated struct PhoneOffer: Codable, Equatable {
     let daemonPublicKeyB64: String
     let relay: Relay
     let minimumSecurityMode: String
+
+    // A new public key under the same relay ID represents a different Mac identity.
+    var hostIdentity: String { "\(serverId)\n\(daemonPublicKeyB64)" }
 
     func macKey() throws -> Data {
         guard v == 2, !serverId.isEmpty, minimumSecurityMode == "protected",

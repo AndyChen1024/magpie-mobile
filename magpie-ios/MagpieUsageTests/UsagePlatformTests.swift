@@ -24,14 +24,18 @@ final class UsagePlatformTests: XCTestCase {
         let keychain = UsageKeychain(service: "magpie.usage.test.\(UUID())")
         defer { try? keychain.clear() }
         let initial = try UsageCredential(origin: UsageOrigin("https://first.example.test"), key: "sample-a")
-        let replacement = try UsageCredential(origin: UsageOrigin("https://second.example.test:3425"), key: "sample-b")
+        let certificate = Data([1, 2, 3])
+        let replacement = try UsageCredential(origin: UsageOrigin("https://second.example.test:3425"),
+                                              key: "sample-b", certificateDER: certificate)
         XCTAssertNil(try keychain.read())
         try keychain.save(initial)
         XCTAssertEqual(try keychain.read()?.origin, initial.origin)
         XCTAssertTrue(try keychain.read()?.key == initial.key)
+        XCTAssertNil(try keychain.read()?.certificateDER)
         try keychain.save(replacement)
         XCTAssertEqual(try keychain.read()?.origin, replacement.origin)
         XCTAssertTrue(try keychain.read()?.key == replacement.key)
+        XCTAssertEqual(try keychain.read()?.certificateDER, certificate)
         try keychain.clear()
         try keychain.clear()
         XCTAssertNil(try keychain.read())
@@ -40,11 +44,18 @@ final class UsagePlatformTests: XCTestCase {
     func testEditingOriginDoesNotReuseOtherHostsCredential() throws {
         let store = TestCredentialStore()
         let workspace = UsageWorkspace(store: store, makeSession: { _ in TestUsageSession() })
-        try workspace.connect(address: "https://first.example.test", key: "sample-a")
+        let certificate = Data([1, 2, 3])
+        try store.save(UsageCredential(origin: UsageOrigin("https://first.example.test"), key: "sample-a",
+                                       certificateDER: certificate))
+        workspace.restoreIfNeeded()
+        XCTAssertTrue(workspace.hasSavedCertificate)
         try workspace.connect(address: "https://first.example.test/v1", key: "")
-        XCTAssertThrowsError(try workspace.connect(address: "https://second.example.test", key: ""))
-        XCTAssertEqual(workspace.origin, try UsageOrigin("https://first.example.test"))
+        XCTAssertEqual(try store.read()?.certificateDER, certificate)
+        XCTAssertThrowsError(try workspace.connect(address: "https://first.example.test:3425", key: ""))
         XCTAssertTrue(try store.read()?.key == "sample-a")
+        try workspace.connect(address: "https://first.example.test:3425", key: "sample-b")
+        XCTAssertFalse(workspace.hasSavedCertificate)
+        XCTAssertNil(try store.read()?.certificateDER)
     }
 
     func testObservationIgnoresObsoleteRangeAndConnectionResults() async throws {
@@ -79,6 +90,50 @@ final class UsagePlatformTests: XCTestCase {
         XCTAssertNil(workspace.origin)
         XCTAssertNil(try store.read())
         XCTAssertEqual(workspace.snapshot.overview, .loading)
+    }
+
+    func testPairedSessionReplacementDropsLateDataAndKeepsManualCredentials() async throws {
+        let store = TestCredentialStore()
+        let saved = try UsageCredential(origin: UsageOrigin("https://manual.example.test"), key: "manual-key")
+        try store.save(saved)
+        let first = TestUsageSession()
+        let second = TestUsageSession()
+        let manual = TestUsageSession()
+        var manualStarts = 0
+        let workspace = UsageWorkspace(store: store, makeSession: { _ in
+            manualStarts += 1
+            return manual
+        })
+
+        workspace.bindPaired(identity: ObjectIdentifier(first), isCurrent: { true }) { first }
+        workspace.restoreIfNeeded()
+        XCTAssertEqual(manualStarts, 0)
+        let oldObservation = Task { await workspace.observe() }
+        first.emit(.init(range: .today, overview: .empty))
+        let firstLoaded = await awaitState(workspace, .empty, range: .today)
+        XCTAssertTrue(firstLoaded)
+
+        workspace.bindPaired(identity: ObjectIdentifier(second), isCurrent: { true }) { second }
+        first.emit(.init(range: .today, overview: .failed(.usageUnavailable)))
+        await oldObservation.value
+        XCTAssertEqual(workspace.snapshot.overview, .loading)
+        let pairedObservation = Task { await workspace.observe() }
+        second.emit(.init(range: .today, overview: .failed(.usagePermissionDenied)))
+        let secondLoaded = await awaitState(workspace, .failed(.usagePermissionDenied), range: .today)
+        XCTAssertTrue(secondLoaded)
+
+        workspace.bindPaired(identity: nil, isCurrent: { false }) { nil }
+        second.emit(.init(range: .today, overview: .empty))
+        await pairedObservation.value
+        workspace.restoreIfNeeded()
+        XCTAssertNil(workspace.origin)
+        XCTAssertEqual(workspace.snapshot.overview, .loading)
+        XCTAssertEqual(manualStarts, 0)
+
+        workspace.activateManual()
+        XCTAssertEqual(workspace.origin, saved.origin)
+        XCTAssertEqual(store.saved?.key, saved.key)
+        XCTAssertEqual(manualStarts, 1)
     }
 
     func testRestoreAndForegroundKeepSessionAndUserIntent() throws {
@@ -132,6 +187,39 @@ final class UsagePlatformTests: XCTestCase {
     }
 
     #if canImport(MagpieShared)
+    func testPairedUsagePermissionCanBeRetriedOnTheSameSession() async throws {
+        let workspace = UsageWorkspace(store: TestCredentialStore())
+        let connection = TestUsageSession()
+        var attempts = 0
+        var authorizationLost = false
+        let source = SharedPairedUsageSource(exchange: { type, fields in
+            let request = try XCTUnwrap(JSONSerialization.jsonObject(with: fields) as? [String: String])
+            XCTAssertEqual(type, "usage.summary")
+            XCTAssertEqual(request, ["period": "7d"])
+            attempts += 1
+            let result = attempts == 1
+                ? #"{"error":"usage_permission_denied"}"#
+                : #"{"usage":{"calls":0,"errors":0,"input":0,"output":0,"cost":0,"unpriced":0}}"#
+            return Data(result.utf8)
+        }, isCurrent: { true }, onAuthorizationLost: { authorizationLost = true })
+        workspace.select(.week)
+        workspace.bindPaired(identity: ObjectIdentifier(connection), isCurrent: { true }) {
+            SharedUsageSession(source: source, range: workspace.range, section: workspace.section)
+        }
+        let observation = Task { await workspace.observe() }
+        defer {
+            observation.cancel()
+            workspace.bindPaired(identity: nil, isCurrent: { false }) { nil }
+        }
+        let denied = await awaitState(workspace, .failed(.usagePermissionDenied), range: .week)
+        XCTAssertTrue(denied)
+        workspace.refresh()
+        let retried = await awaitState(workspace, .empty, range: .week)
+        XCTAssertTrue(retried)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertFalse(authorizationLost)
+    }
+
     func testSharedControllerReadsRestrictedOverviewAndOwnRequestsViaSwiftTransport() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [UsageTestURLProtocol.self]

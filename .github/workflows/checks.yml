@@ -17,6 +17,64 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: python3 .github/scripts/check_docs.py
 
+  ios:
+    name: iOS shared, platform and UI tests
+    # Apple Silicon; Xcode 27 supports the project.xcproj project format.
+    # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Verify Xcode and scheme
+        run: |
+          xcodebuild -version
+          xcodebuild -list -project magpie-ios/magpie-ios.xcodeproj
+      - name: Verify Release rejects a missing shared framework
+        run: |
+          mkdir -p build
+          if xcodebuild -project magpie-ios/magpie-ios.xcodeproj -scheme magpie-ios \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios-missing-shared CODE_SIGNING_ALLOWED=NO \
+            MAGPIE_SHARED_XCFRAMEWORK="$PWD/build/missing/MagpieShared.xcframework" \
+            build > build/ios-missing-shared.log 2>&1; then
+            cat build/ios-missing-shared.log
+            echo '::error::Release unexpectedly built without MagpieShared'
+            exit 1
+          fi
+          cat build/ios-missing-shared.log
+          grep -F 'error: Release requires MagpieShared.' build/ios-missing-shared.log
+      - name: Build shared frameworks from this checkout
+        run: >-
+          ./magpie-android/gradlew -p magpie-android --no-daemon
+          :shared:assembleMagpieSharedDebugXCFramework
+          :shared:assembleMagpieSharedReleaseXCFramework
+      - name: Run platform and UI tests with simulator ad-hoc signing
+        run: |
+          xcodebuild -project magpie-ios/magpie-ios.xcodeproj -scheme magpie-ios \
+            -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' \
+            -derivedDataPath build/ios-tests -resultBundlePath build/ios-tests.xcresult \
+            -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= test
+      - name: Build unsigned device Release
+        run: |
+          xcodebuild -project magpie-ios/magpie-ios.xcodeproj -scheme magpie-ios \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios-release CODE_SIGNING_ALLOWED=NO build
+      - name: Preserve XCTest results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-test-results
+          path: build/ios-tests.xcresult
+          if-no-files-found: warn
+          retention-days: 7
+
   android:
     name: Android and shared tests
     runs-on: ubuntu-latest

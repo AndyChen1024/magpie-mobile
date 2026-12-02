@@ -1,14 +1,14 @@
 # Magpie 连接手机
 
-这是 macOS Magpie 的本地插件。第一版提供配对、授权设备列表、撤销和经中继查询 Mac 显示名称。插件和参考客户端复用 Paseo 0.16.2 的 v2 中继路由与 protected 加密通道。Mac 端用设备的 Ed25519 签名核验授权，并在每次读取时重新检查权限。
+这是 Magpie 手机版的 macOS 配套插件，支持扫码配对、查看已授权设备和撤销授权。插件和参考客户端复用 Paseo 0.16.2 的 v2 中继路由与 protected 加密通道。Mac 端用设备的 Ed25519 签名核验授权，并在每次读取时重新检查权限。
 
 ## 安装和打开
 
-打开 Mac 的 Magpie「插件 → 发现」，搜索「连接手机」或 `magpie-connect-phone`。也可在「添加插件」中输入 `github:AndyChen1024/magpie-connect-phone`。安装后按下方第 3 步配对。GitHub Topic 发现的条目会显示「未审核」。[Mac 插件发布仓库](https://github.com/AndyChen1024/magpie-connect-phone) · [Magpie 发布与上架说明](https://usemagpie.ai/docs/zh/plugins#publish)
+在 Mac 的 Magpie 中打开「插件 → 发现」，搜索「连接手机」或 `magpie-connect-phone`。也可在「添加插件」中输入 `github:AndyChen1024/magpie-connect-phone`。安装后从侧栏打开「连接手机」并使用下方第 3 步完成配对。GitHub Topic 发现的条目会显示「未审核」。[插件发布仓库](https://github.com/AndyChen1024/magpie-connect-phone) · [Magpie 发布与上架说明](https://usemagpie.ai/docs/zh/plugins#publish)
 
-如果曾从 `github:AndyChen1024/magpie-mobile` 安装，请在旧插件页关闭后台连接，移除旧条目，再添加新地址并重新开启。继续使用同一个 Magpie 数据目录可沿用设备授权。
+曾从 `github:AndyChen1024/magpie-mobile` 安装的用户，可在旧插件页关闭后台连接、移除旧条目，再添加新地址并重新开启。继续使用同一个 Magpie 数据目录可沿用设备授权。
 
-以下步骤适用于本地开发和调试。
+本地开发可以使用下列步骤从源码安装。
 
 1. 用 Node.js 和 npm 准备自包含的插件目录。在 `magpie-plugin/` 中运行：
 
@@ -28,11 +28,17 @@
 
 第一次开启后台连接会注册一个用户级 LaunchAgent。它使用此版本 Magpie 运行插件所用的 Bun，插件目录或 Bun 路径改变后可关闭再开启以更新任务。桌面管理页面默认使用 `127.0.0.1:18647`。如有端口冲突，退出当前隔离实例后通过 `magpie plugin options <本地插件路径> '{"port":18657}'` 设置空闲端口。授权与主机密钥位于 `magpie data` 所示文件目录的 `connect-phone/` 中，目录权限为 `0700`，文件权限为 `0600`。
 
+## 设备权限与数据
+
+配对和后续访问通过 Paseo 的端到端加密通道。每台设备的用量访问在 Mac 上单独授权。开启后，插件从本机 Magpie 网关读取用量并将协议约定的字段发送给该设备。
+
+Codex 访问默认关闭。Mac 上明确开启后，已授权设备可查看本机 Codex 会话标题和历史，并向选中的会话发送追问。追问使用本机 Codex 的只读沙箱，回答和会话内容会回传到手机。关闭访问或撤销设备可收回对应权限。
+
 ## 发布包与推荐目录
 
-在 `magpie-plugin/` 运行 `npm ci --ignore-scripts` 和 `npm run package`，再运行 `npm pack ./dist --dry-run` 核对 npm 包内容。生成的归档包含插件运行文件、README 和许可证，Bun 安装插件时按清单获取依赖。直接安装本地 `dist/` 时可使用其中自带的依赖。
+在 `magpie-plugin/` 运行 `npm ci --ignore-scripts` 和 `npm run package`，再运行 `npm pack ./dist --dry-run` 核对 npm 包内容。`dist/` 自带依赖，可直接装到本地 Magpie。`npm pack ./dist` 生成的归档包含插件运行文件、README 和许可证，安装时由 Bun 获取清单里的依赖。
 
-在 npm 发布 `magpie-connect-phone` 后，可向 `magpie-community/plugins` 提交推荐条目。条目使用同一包名，类型为 `page`。[Magpie 发布与上架说明](https://usemagpie.ai/docs/zh/plugins#publish) · [推荐条目草稿](../docs/research/magpie-plugin-discovery.md#推荐目录)
+用已验收的版本在 npm 发布 `magpie-connect-phone` 后，可向 `magpie-community/plugins` 提交 PR，在 `registry.json` 添加同名 `kind: "page"` 条目。自有仓库发布的条目省略 `community`。收录后可按名字搜索推荐目录中的条目。[Magpie 发布与上架说明](https://usemagpie.ai/docs/zh/plugins#publish) · [推荐目录](https://github.com/magpie-community/plugins/blob/main/registry.json)
 
 ## 本地复现
 
@@ -148,7 +154,7 @@ Paseo 的 protected 握手验证主机公钥，客户端握手密钥是临时的
 1. 通过 `buildRelayWebSocketUrl` 等价实现连接中继的 `/ws`，使用 `role=client`、`serverId`、`v=2`。要求 Paseo protected，校验配对给出的 Mac 公钥。加密通道建立后，服务端发送带 `serverId` 和随机 `nonce` 的 `challenge`。
 2. 初次发送 `device.pair`，字段为 `v: 1`、`id`、`ticket`、`label`、`publicKey`、`signature`。重连时对新挑战发送 `device.auth`，字段为 `v: 1`、`id`、`publicKey`、`signature`。公钥为 Ed25519 原始 32 字节的无填充 Base64URL，签名为 64 字节的同种编码。
 3. 使用设备私钥签名 UTF-8 文本。依次用 LF 拼接 `magpie-connect-phone/v1`、`serverId`、`nonce`、操作名、`publicKey`、`ticket`。重连时最后一项为空，因此签名文本以 LF 结尾。
-4. 授权回执返回 `deviceId`。然后发送 `{"v":1,"type":"host.get","id":"每次新建"}`，核对回执中的同一 `id`、`hostId`、`displayName`、`receipt`。收到 `device_not_authorized` 时提示需要重新配对。参考实现见 [协议](protocol.mjs) 和 [客户端](tools/test-client.mjs)。
+4. 授权回执返回 `deviceId`。然后发送 `{"v":1,"type":"host.get","id":"每次新建"}`，核对回执中的同一 `id`、`hostId`、`displayName`、`receipt`。收到 `device_not_authorized` 时提示需要重新配对。[协议](protocol.mjs) · [参考客户端源码](https://github.com/AndyChen1024/magpie-mobile/blob/main/magpie-plugin/tools/test-client.mjs)
 
 ### 已配对设备的用量
 

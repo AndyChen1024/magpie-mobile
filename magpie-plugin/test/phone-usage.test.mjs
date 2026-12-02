@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
@@ -12,10 +12,11 @@ import { macCompanion } from '../launch-agent.mjs';
 import { parsePairing } from '../protocol.mjs';
 import { loopbackGateway, usageGatewayFile } from '../usage.mjs';
 import { openPhone } from '../tools/test-client.mjs';
-import { WebSocketServer } from 'ws';
+import { startFakeRelay } from './support/fake-relay.mjs';
+import { until } from './support/lab.mjs';
 
 const summary = { calls: 2, errors: 1, input: 90, output: 20, unpriced: 1, cost: 0.05 };
-const row = { t: '2026-11-25T10:01:05.123456789Z', model: 'test-model', agentName: 'Test agent', agent: 'test', status: 200, priced: true, cost: 0.05 };
+const row = { t: '2026-11-25T10:01:05.123456789Z', model: 'test-model', agentName: 'Codex', agent: 'codex', status: 200, priced: true, cost: 0.05 };
 
 async function startStack(t, usageSource) {
   const root = mkdtempSync(join(tmpdir(), 'mp-'));
@@ -25,10 +26,10 @@ async function startStack(t, usageSource) {
   const options = { relay: { endpoint: relay.endpoint, useTls: false }, usageSource };
   let host = startHost(directory, socketPath, options);
   const phones = [];
-  t.after(() => {
+  t.after(async () => {
     for (const phone of phones) phone.close();
     host.stop();
-    relay.stop();
+    await relay.stop();
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -249,6 +250,7 @@ test('host authorization, per-device permissions, re-pairing, persistence and va
 
   assert.equal((await stack.call('usage.set', { id: first.deviceId, allowUsage: 'true' })).error, 'invalid_request');
   assert.deepEqual(await stack.call('usage.set', { id: first.deviceId, allowUsage: true }), { ok: true });
+  assert.equal((await first.phone.request('codex.status')).enabled, false);
   assert.deepEqual((await summaryResult(first.phone)).usage, summary);
   assert.deepEqual((await summaryResult(second.phone)).usage, summary);
   const failed = await first.phone.request('usage.summary', { period: '30d' });
@@ -324,7 +326,7 @@ test('host sends fixed credential-free GETs and pages through projected rows wit
   });
   gateway.listen(0, '127.0.0.1');
   await once(gateway, 'listening');
-  t.after(() => { gateway.close(); });
+  t.after(() => new Promise((resolve) => gateway.close(resolve)));
   const address = `127.0.0.1:${gateway.address().port}`;
   macCompanion(stack.root).publishUsageGateway(address);
   const { phone } = await stack.pair({ allowUsage: true });
@@ -370,91 +372,3 @@ test('only numeric loopback addresses with valid ports are accepted', () => {
     assert.equal(loopbackGateway(input), null, String(input));
   }
 });
-
-async function until(check, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error('Condition not reached in time');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
-
-/**
- * Test stand-in for the Paseo v2 relay routes the plugin uses: one control
- * socket per server and one data socket per phone connection. It forwards
- * opaque frames, so the endpoints still run the real protected handshake.
- */
-async function startFakeRelay() {
-  const server = createServer();
-  const wss = new WebSocketServer({ server });
-  const connections = new Set();
-  server.on('connection', (socket) => {
-    connections.add(socket);
-    socket.once('close', () => connections.delete(socket));
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const hosts = new Map();
-
-  const hostFor = (serverId) => {
-    if (!hosts.has(serverId)) hosts.set(serverId, { control: null, links: new Map() });
-    return hosts.get(serverId);
-  };
-
-  wss.on('connection', (socket, request) => {
-    const url = new URL(request.url, 'http://relay');
-    const host = hostFor(url.searchParams.get('serverId'));
-    const role = url.searchParams.get('role');
-    const connectionId = url.searchParams.get('connectionId');
-    socket.on('error', () => {});
-
-    if (role === 'server' && !connectionId) {
-      host.control = socket;
-      socket.send(JSON.stringify({ type: 'sync', connectionIds: [...host.links.keys()] }));
-      socket.on('close', () => { if (host.control === socket) host.control = null; });
-      return;
-    }
-
-    if (role === 'client') {
-      const id = randomUUID();
-      const link = { client: socket, server: null, backlog: [] };
-      host.links.set(id, link);
-      host.control?.send(JSON.stringify({ type: 'connected', connectionId: id }));
-      socket.on('message', (data, isBinary) => {
-        if (link.server) link.server.send(data, { binary: isBinary });
-        else link.backlog.push([data, isBinary]);
-      });
-      socket.on('close', () => {
-        host.links.delete(id);
-        link.server?.close();
-        host.control?.send(JSON.stringify({ type: 'disconnected', connectionId: id }));
-      });
-      return;
-    }
-
-    const link = host.links.get(connectionId);
-    if (!link) { socket.close(); return; }
-    link.server = socket;
-    for (const [data, isBinary] of link.backlog.splice(0)) socket.send(data, { binary: isBinary });
-    socket.on('message', (data, isBinary) => {
-      if (link.client.readyState === 1) link.client.send(data, { binary: isBinary });
-    });
-    socket.on('close', () => {
-      link.client.close();
-      wss.emit('hostPeerClose');
-    });
-  });
-
-  return {
-    endpoint: `127.0.0.1:${wss.address().port}`,
-    waitForHostPeerClose: () => once(wss, 'hostPeerClose', { signal: AbortSignal.timeout(5000) }),
-    stop() {
-      wss.close();
-      server.close();
-      for (const socket of wss.clients) socket.terminate();
-      for (const socket of connections) socket.destroy();
-    },
-  };
-}

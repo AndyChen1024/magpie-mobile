@@ -218,24 +218,16 @@ struct OverviewPage: View {
 
 struct SettingsPage: View {
     @Binding var appearance: MagpieAppearance
-    @ObservedObject var usage: UsageWorkspace
 
     var body: some View {
         MagpieDetail(title: String(localized: "Settings")) {
-            MagpieCard {
-                Picker("Appearance", selection: $appearance) {
-                    ForEach(MagpieAppearance.allCases) { item in
-                        Text(item.title).tag(item)
-                    }
-                }
-                .pickerStyle(.menu)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 48)
+            Text("Appearance")
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            MagpieSegments(title: String(localized: "Appearance"), options: MagpieAppearance.allCases,
+                           selection: $appearance, label: \.title)
                 .accessibilityIdentifier("appearance")
-                MagpieDivider()
-                MagpieRow(title: String(localized: "Usage Host"),
-                          detail: usage.origin?.address ?? String(localized: "No Magpie host connected"), icon: "server.rack")
-            }
         }
     }
 }

@@ -160,6 +160,14 @@ internal class PhoneConnectionViewModel(
         }
     }
 
+    /**
+     * Another feature on this connection was told the device is no longer
+     * authorized. A fresh read lets the Mac confirm it through the usual path.
+     */
+    fun confirmAuthorization() {
+        if (state.value.status == PhoneStatus.Connected) refresh.trySend(Unit)
+    }
+
     fun readOrRetry() {
         val current = state.value
         if (current.scanning) return
