@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import magpie_ios
 
@@ -187,6 +188,142 @@ final class UsagePlatformTests: XCTestCase {
     }
 
     #if canImport(MagpieShared)
+    func testPairedRequestsAppendShortPagesAndStopAtTotal() async throws {
+        let workspace = UsageWorkspace(store: TestCredentialStore())
+        workspace.select(.month)
+        workspace.select(.requests)
+        var offsets: [Int] = []
+        let observation = observePaired(workspace) { type, fields in
+            let query = try XCTUnwrap(JSONSerialization.jsonObject(with: fields) as? [String: Any])
+            XCTAssertEqual(type, "usage.requests")
+            XCTAssertEqual(query["period"] as? String, "30d")
+            XCTAssertEqual(query["limit"] as? Int, 50)
+            let offset = try XCTUnwrap(query["offset"] as? Int)
+            offsets.append(offset)
+            return try Self.page(offset: offset, total: 2, model: "model-\(offset)")
+        }
+        defer { observation.cancel() }
+
+        await waitFor("First short page") {
+            guard case let .loaded(list) = workspace.snapshot.requests else { return false }
+            return list.total == 2 && list.rows.map(\.model) == ["model-0"] && list.next == .available
+        }
+        workspace.loadMore()
+        workspace.loadMore()
+        await waitFor("Both pages in order") {
+            guard case let .loaded(list) = workspace.snapshot.requests else { return false }
+            return list.total == 2 && list.rows.map(\.model) == ["model-0", "model-1"] && list.next == .finished
+        }
+        workspace.loadMore()
+        // A refresh is a new first page, even after reaching the end.
+        workspace.refresh()
+        await waitFor("Refreshed first page") {
+            guard case let .loaded(list) = workspace.snapshot.requests else { return false }
+            return list.next == .available && list.rows.map(\.model) == ["model-0"]
+        }
+        XCTAssertEqual(offsets, [0, 1, 0])
+    }
+
+    func testPairedUsageRevocationDiscardsLatePageAndRegrantStartsFresh() async throws {
+        let workspace = UsageWorkspace(store: TestCredentialStore())
+        let inbox = PhoneRelayInbox()
+        var allowUsage = true
+        var model = "before-revocation"
+        var lateReplyReturned = false
+        var offsets: [Int] = []
+        let observation = observePaired(workspace) { type, fields in
+            guard allowUsage else { return Data(#"{"error":"usage_permission_denied"}"#.utf8) }
+            if type == "usage.summary" {
+                return Data(#"{"usage":{"calls":2,"errors":0,"input":3,"output":1,"cost":0,"unpriced":2}}"#.utf8)
+            }
+            XCTAssertEqual(type, "usage.requests")
+            let query = try XCTUnwrap(JSONSerialization.jsonObject(with: fields) as? [String: Any])
+            let offset = try XCTUnwrap(query["offset"] as? Int)
+            offsets.append(offset)
+            if offset == 0 { return try Self.page(offset: 0, total: 2, model: model) }
+            let reply: Data = try await withCheckedThrowingContinuation {
+                inbox.expect("late-page", timeout: 8, continuation: $0)
+            }
+            lateReplyReturned = true
+            return reply
+        }
+        defer {
+            inbox.close(CancellationError())
+            observation.cancel()
+        }
+
+        await waitFor("Granted overview") {
+            guard case let .loaded(summary) = workspace.snapshot.overview else { return false }
+            return summary.calls == 2 && summary.input == 3 && summary.output == 1
+        }
+        workspace.select(.requests)
+        await waitFor("Granted first page") {
+            guard case let .loaded(list) = workspace.snapshot.requests else { return false }
+            return list.rows.first?.model == model
+        }
+        workspace.loadMore()
+        await waitFor("Second page in flight") { inbox.isPending("late-page") }
+        allowUsage = false
+        workspace.select(.overview)
+        workspace.refresh()
+        await waitFor("Denial clears overview and requests") {
+            workspace.snapshot.overview == .failed(.usagePermissionDenied) &&
+                workspace.snapshot.requests == .failed(.usagePermissionDenied)
+        }
+
+        let snapshots = workspace.$snapshot.sink { state in
+            guard case let .loaded(list) = state.requests else { return }
+            XCTAssertEqual(list.rows.map(\.model), ["after-regrant"], "Pre-revocation rows became visible again")
+        }
+        defer { snapshots.cancel() }
+        try inbox.route(Self.page(offset: 1, total: 2, model: "late", id: "late-page"))
+        await waitFor("Older success returned to the same source") { lateReplyReturned }
+        allowUsage = true
+        model = "after-regrant"
+        workspace.refresh()
+        await waitFor("Fresh overview unlocks requests") {
+            guard case .loaded = workspace.snapshot.overview else { return false }
+            return workspace.snapshot.requests == .loading
+        }
+        workspace.select(.requests)
+        await waitFor("Only newly authorized rows are visible") {
+            guard case let .loaded(list) = workspace.snapshot.requests else { return false }
+            return list.rows.map(\.model) == ["after-regrant"]
+        }
+        XCTAssertEqual(offsets, [0, 1, 0])
+    }
+
+    private func observePaired(
+        _ workspace: UsageWorkspace, exchange: @escaping (String, Data) async throws -> Data
+    ) -> Task<Void, Never> {
+        let source = SharedPairedUsageSource(exchange: exchange, isCurrent: { true }, onAuthorizationLost: {
+            XCTFail("Changing the usage grant must preserve device authorization")
+        })
+        workspace.bindPaired(identity: ObjectIdentifier(source), isCurrent: { true }) {
+            SharedUsageSession(source: source, range: workspace.range, section: workspace.section)
+        }
+        return Task { await workspace.observe() }
+    }
+
+    private static func page(offset: Int, total: Int, model: String, id: String = "page") throws -> Data {
+        let row = ["t": "2026-11-25T10:01:05Z", "model": model]
+        let usage: [String: Any] = ["offset": offset, "total": total, "rows": [row]]
+        let reply: [String: Any] = ["v": 1, "type": "result", "id": id, "usage": usage]
+        return try JSONSerialization.data(withJSONObject: reply)
+    }
+
+    private func waitFor(_ description: String, file: StaticString = #filePath, line: UInt = #line,
+                         _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail(description, file: file, line: line)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     func testPairedUsagePermissionCanBeRetriedOnTheSameSession() async throws {
         let workspace = UsageWorkspace(store: TestCredentialStore())
         let connection = TestUsageSession()
