@@ -91,6 +91,7 @@ test('pairing page keeps the QR action visible and ignores stale status after re
   const timers = new Set();
   let poll;
   let status = 'disabled';
+  let canStop = false;
   let pairing;
   let delayedStatus;
   let holdNextStatus = false;
@@ -113,7 +114,7 @@ test('pairing page keeps the QR action visible and ignores stale status after re
     fetch: async (_url, { body }) => {
       switch (JSON.parse(body).action) {
         case 'status': {
-          const result = response({ status, devices: status === 'online' ? [{ label: 'Test phone' }] : [], pairingExpiresAt: pairing?.expiresAt });
+          const result = response({ status, canStop, devices: status === 'online' ? [{ label: 'Test phone' }] : [], pairingExpiresAt: pairing?.expiresAt });
           if (!holdNextStatus) return result;
           holdNextStatus = false;
           return new Promise((resolve) => { delayedStatus = () => resolve(result); });
@@ -171,6 +172,33 @@ test('pairing page keeps the QR action visible and ignores stale status after re
   assert.equal(el('pairing').hidden, true);
   assert.equal(el('issue').textContent, '生成配对二维码');
   assert.equal(el('notice').textContent, '配对二维码已过期。');
+
+  await el('issue').click();
+  await refreshUI();
+  status = 'restart_required';
+  await poll();
+  assert.equal(el('issue').disabled, true);
+  assert.equal(el('pairing').hidden, true);
+  assert.equal(el('stop').hidden, false);
+  status = 'invalid_relay';
+  canStop = true;
+  await poll();
+  assert.equal(el('start').hidden, true);
+  assert.equal(el('stop').hidden, false);
+  canStop = false;
+  await poll();
+  assert.equal(el('stop').hidden, true);
+});
+
+test('rejecting an issue for a different relay preserves the previous ticket', async (t) => {
+  const stack = await startStack(t);
+  const { relay } = await stack.call('status');
+  const pairing = parsePairing((await stack.call('issue', { relay })).link);
+  for (const mismatch of [{ ...relay, useTls: true }, { ...relay, endpoint: '[::1]:80' }]) {
+    assert.deepEqual(await stack.call('issue', { relay: mismatch }), { error: 'restart_required' });
+  }
+  const phone = await stack.connect(stack.identityFor(pairing.offer));
+  assert.ok((await phone.pair(pairing.ticket, 'Test phone')).deviceId);
 });
 
 const summaryResult = (phone) => phone.request('usage.summary', { period: 'today' });

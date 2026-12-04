@@ -7,8 +7,9 @@ import { WebSocketServer } from 'ws';
  * socket per server and one data socket per phone connection. It forwards
  * opaque frames, so the endpoints still run the real protected handshake.
  */
-export async function startFakeRelay() {
-  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+export async function startFakeRelay(server) {
+  const wss = new WebSocketServer(server ? { server } : { host: '127.0.0.1', port: 0 });
+  if (server) server.listen(0, '127.0.0.1');
   await once(wss, 'listening');
   const hosts = new Map();
   let dropHostFrames = false;
@@ -70,6 +71,7 @@ export async function startFakeRelay() {
     async stop() {
       for (const socket of wss.clients) socket.terminate();
       await new Promise((resolve) => wss.close(resolve));
+      if (server) await new Promise((resolve) => server.close(resolve));
     },
   };
 }

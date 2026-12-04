@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import qrcode from 'qrcode-generator';
 import { readJson, sendJson } from './host.mjs';
 import { macCompanion } from './launch-agent.mjs';
+import { localRelay, parsePairing, parseRelayUrl, sameRelay } from './protocol.mjs';
 
 const defaultPort = 18647;
 const portRetryDelays = [100, 200, 400, 800, 1600, 3200];
@@ -30,9 +31,9 @@ function listenOnLoopback(server, port) {
   });
 }
 
-function callCompanion(socketPath, action, id, allowUsage) {
+function callCompanion(socketPath, message) {
   return new Promise((resolve, reject) => {
-    const body = JSON.stringify({ action, id, allowUsage });
+    const body = JSON.stringify(message);
     const req = request({
       socketPath, path: '/', method: 'POST', headers: { 'Content-Length': Buffer.byteLength(body) },
     }, (res) => {
@@ -55,6 +56,11 @@ export async function PageService(_input, options) {
   const authority = `127.0.0.1:${port}`;
   const ownOrigin = `http://${authority}`;
   const companion = macCompanion(process.cwd());
+  const relayUrl = options?.relayUrl;
+  let configuredRelay;
+  try { configuredRelay = parseRelayUrl(relayUrl); } catch { /* Keep local management available. */ }
+  // Companions predating relayUrl only used the USB loopback and omitted this field.
+  const matchesActiveRelay = ({ relay = localRelay }) => sameRelay(configuredRelay, relay);
   const secret = randomBytes(32).toString('hex');
   const template = readFileSync(new URL('./service.html', import.meta.url), 'utf8');
   const css = readFileSync(new URL('./service.css', import.meta.url), 'utf8');
@@ -65,25 +71,41 @@ export async function PageService(_input, options) {
     if (typeof token !== 'string' || token.length !== secret.length ||
         Buffer.byteLength(token) !== secret.length ||
         !timingSafeEqual(Buffer.from(token), Buffer.from(secret))) return { error: 'forbidden' };
-    if (action === 'start') {
-      companion.start();
-      return { ok: true };
-    }
     if (action === 'stop') {
       companion.stop();
+      return { ok: true };
+    }
+    if (!configuredRelay && (action === 'start' || action === 'issue')) return { error: 'invalid_relay' };
+    if (action === 'start') {
+      companion.start(relayUrl);
       return { ok: true };
     }
 
     let result;
     try {
-      result = await callCompanion(companion.socketPath, action, id, allowUsage);
+      if (action === 'issue') {
+        // A legacy companion ignores extra issue fields; check before it replaces a ticket.
+        const status = await callCompanion(companion.socketPath, { action: 'status' });
+        if (status.error) return { error: status.error };
+        if (!matchesActiveRelay(status)) return { error: 'restart_required' };
+      }
+      result = await callCompanion(companion.socketPath, {
+        action, id, allowUsage, relay: action === 'issue' ? configuredRelay : undefined,
+      });
     } catch {
       if (action === 'status') {
-        return { status: companion.configured() ? 'unavailable' : 'disabled', devices: [] };
+        const canStop = companion.configured();
+        if (!configuredRelay) return { status: 'invalid_relay', canStop, devices: [] };
+        return { status: canStop ? 'unavailable' : 'disabled', devices: [] };
       }
       return { error: 'service_unavailable' };
     }
+    if (action === 'status' && !result.error) {
+      if (!configuredRelay) return { ...result, status: 'invalid_relay', canStop: true };
+      if (!matchesActiveRelay(result)) return { ...result, status: 'restart_required' };
+    }
     if (action === 'issue' && result.link) {
+      if (!sameRelay(configuredRelay, parsePairing(result.link).offer.relay)) return { error: 'restart_required' };
       const code = qrcode(0, 'M');
       code.addData(result.link);
       code.make();

@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { exportPublicKey, exportSecretKey, generateKeyPair, importPublicKey, importSecretKey } from '@getpaseo/relay/e2ee';
 import { createCodexService } from './codex-host.mjs';
 import { connectRelay } from './relay.mjs';
-import { deviceId, encodePairing, isBase64url, localRelay, proofBytes, version } from './protocol.mjs';
+import { deviceId, encodePairing, isBase64url, localRelay, proofBytes, sameRelay, version } from './protocol.mjs';
 import { gatewayUsageSource, projectUsage, usageGatewayFile, usageQuery } from './usage.mjs';
 
 export function writePrivateJson(path, value) {
@@ -238,6 +238,7 @@ export function startHost(directory, socketPath, options = {}) {
           const relayOnline = relay?.isOnline() ?? false;
           result = {
             status: relayOnline ? 'online' : 'connecting',
+            relay: offer.relay,
             devices: state.devices.map((device) => ({
               id: device.id, label: device.label, pairedAt: device.pairedAt,
               allowUsage: Boolean(usagePermission(device.id)),
@@ -277,6 +278,10 @@ export function startHost(directory, socketPath, options = {}) {
           break;
         }
         case 'issue':
+          if (request.relay !== undefined && !sameRelay(offer.relay, request.relay)) {
+            result = { error: 'restart_required' };
+            break;
+          }
           if (!relay.isOnline()) { result = { error: 'relay_offline' }; break; }
           currentPairing = { ticket: freshToken(), expiresAt: Date.now() + 120000, allowUsage: request.allowUsage === true };
           result = { link: encodePairing(offer, currentPairing.ticket), expiresAt: currentPairing.expiresAt };

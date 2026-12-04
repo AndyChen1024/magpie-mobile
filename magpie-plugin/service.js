@@ -4,7 +4,9 @@ const descriptions = {
   unknown: ['状态未知', '暂时无法读取连接状态，请刷新重试。'],
   disabled: ['未开启', '开启后台连接后，等待中继就绪即可生成二维码。'],
   unavailable: ['后台服务未就绪', '请稍候刷新，或关闭后台连接后重新开启。'],
-  connecting: ['正在连接', '请检查本地中继是否在运行。Mac 会自动重连。'],
+  invalid_relay: ['配置无效', '请检查 Magpie 插件选项中的 relayUrl，修正后重启 Magpie。'],
+  restart_required: ['等待应用配置', '后台任务仍使用旧中继。请关闭后台连接，再重新开启。'],
+  connecting: ['正在连接', '请检查中继地址和服务是否可达。Mac 会自动重连。'],
   online: ['已连通', '可以生成二维码，配对新设备。'],
 };
 const codexProblems = {
@@ -34,20 +36,20 @@ async function call(action, id, allowUsage) {
   return result;
 }
 
-function showStatus(status) {
+function showStatus(status, canStop) {
   const [label, detail] = descriptions[status];
   el('status').textContent = `Mac 中继：${label}`;
   el('status').dataset.status = status;
   el('detail').textContent = detail;
   el('start').hidden = status !== 'disabled';
   el('retry').hidden = !['connecting', 'unavailable', 'unknown'].includes(status);
-  el('stop').hidden = !['online', 'connecting', 'unavailable'].includes(status);
+  el('stop').hidden = !canStop && !['online', 'connecting', 'unavailable', 'restart_required'].includes(status);
   el('issue').disabled = status !== 'online';
   el('pair-usage-option').hidden = status !== 'online';
 }
 
 function renderDevices(devices, status) {
-  const serviceAvailable = status === 'online' || status === 'connecting';
+  const serviceAvailable = ['online', 'connecting', 'restart_required'].includes(status);
   const key = JSON.stringify([devices, serviceAvailable]);
   if (key === previousDevices) return;
   previousDevices = key;
@@ -130,13 +132,14 @@ async function refresh() {
   const request = {};
   pendingStatus = request;
   try {
-    const { status, devices, pairingExpiresAt, codex } = await call('status');
+    const { status, devices, pairingExpiresAt, codex, canStop } = await call('status');
     if (pendingStatus !== request) return;
     const relayStatus = Object.hasOwn(descriptions, status) ? status : 'unknown';
-    showStatus(relayStatus);
+    showStatus(relayStatus, canStop);
     renderDevices(devices ?? [], relayStatus);
     renderCodex(codex);
-    if (pairingUntil && pairingExpiresAt !== pairingUntil && (status === 'online' || status === 'connecting')) {
+    if (pairingUntil && (['invalid_relay', 'restart_required'].includes(status) ||
+        (pairingExpiresAt !== pairingUntil && (status === 'online' || status === 'connecting')))) {
       clearPairing();
     }
   } catch {

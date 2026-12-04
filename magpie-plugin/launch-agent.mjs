@@ -43,12 +43,17 @@ export function macCompanion(configDirectory) {
       const host = gateway?.hostname === '::1' ? '[::1]' : gateway?.hostname;
       writePrivateJson(join(stateDirectory, usageGatewayFile), gateway ? `${host}:${gateway.port}` : null);
     },
-    start() {
-      if (loaded()) return;
+    start(relayUrl) {
+      const alreadyConfigured = existsSync(plist);
+      if (loaded()) {
+        if (alreadyConfigured) return;
+        throw new Error('Phone service is still stopping');
+      }
       privateDirectory(socketDirectory);
       mkdirSync(agents, { recursive: true, mode: 0o700 });
       const script = fileURLToPath(new URL('./companion.mjs', import.meta.url));
       const args = [process.execPath, script, stateDirectory, socketPath];
+      if (relayUrl !== undefined) args.push(relayUrl);
       const contents = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -59,7 +64,6 @@ export function macCompanion(configDirectory) {
 <key>Umask</key><integer>63</integer>
 </dict></plist>
 `;
-      const alreadyConfigured = existsSync(plist);
       const temporary = `${plist}.${process.pid}.tmp`;
       writeFileSync(temporary, contents, { mode: 0o600 });
       renameSync(temporary, plist);
