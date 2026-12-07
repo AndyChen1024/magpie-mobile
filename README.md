@@ -23,7 +23,7 @@ To pair the mobile app with a Mac, open **Plugins → Discover** in Magpie and s
 | Platform | Available today |
 | --- | --- |
 | Android | Built with Kotlin and Jetpack Compose. View usage trends, agent and model rankings, costs, and request details for today, the last 7 days, or the last 30 days. Connect over HTTPS or use a paired Mac with the companion plugin. Demo data works offline. |
-| iOS | Built with SwiftUI. Open **More → Usage** to view the local gateway’s usage summary and individual requests, or try the offline demo. |
+| iOS | Built with SwiftUI. Open **Usage** to read totals and individual requests from a paired Mac. **Manage** also provides access to manual HTTPS usage. |
 
 ## Build from source
 
@@ -36,9 +36,9 @@ Clone the repository and check out the branch you want to try.
 
 The Android preview supports English and Simplified Chinese.
 
-1. Open **More** at the bottom right and select **Usage**. Choose **View demo data** to explore the screens offline.
+1. In the source build, open **Usage** in the bottom navigation. In the published `0.1.0-alpha.4` preview, open **More → Usage**. Choose the demo entry to explore sample data offline.
 2. To see your own usage, enable LAN sharing on the computer running Magpie. You need a gateway key and an HTTPS address reachable from your phone. The app must trust the gateway certificate, and the certificate must match the address you enter. [Magpie LAN sharing guide](https://github.com/yetone/magpie/blob/426a707a19ff7f481989f03c49519bf4dba1e593/docs/integrating.md#L50)
-3. Connect your phone and the host to the same local network. On the **Usage** screen, choose **Connect to host** and enter the address and gateway key. If the Mac uses Magpie’s built-in HTTPS, export its `magpie-ca.crt` and choose **Import CA** in the connection form. Once connected, select a time range to view totals or browse individual requests.
+3. Connect your phone and the host to the same local network. In the source build, open **Manage → Manual HTTPS usage** to reach the connection form. In the published preview, choose **Connect to host** on the **Usage** screen. Enter the gateway address and key. If the Mac uses Magpie’s built-in HTTPS, export its `magpie-ca.crt` and choose **Import CA** in the form. Once connected, select a time range to view totals or browse individual requests.
 
 ## Project documentation
 
