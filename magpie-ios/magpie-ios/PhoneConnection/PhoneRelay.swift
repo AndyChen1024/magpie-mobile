@@ -15,6 +15,8 @@ final class PhoneRelay {
     private var writer: Task<Void, Never>?
     private(set) var isClosed = false
     var onDisconnect: ((PhoneConnectionError) -> Void)?
+    /// Digest of the device key the Mac authorized on this connection. Nil until then.
+    private(set) var deviceKey: String?
 
     var hostID: String { offer.serverId }
     var hostIdentity: String { offer.hostIdentity }
@@ -78,6 +80,7 @@ final class PhoneRelay {
         let request = try PhoneRequest.authorization(for: challenge, identity: identity, ticket: ticket, label: label)
         let result = try await send(request)
         try result.validateDevice(identity)
+        deviceKey = PhoneOwner.deviceKey(identity.publicKey)
     }
 
     func readHost() async throws -> PhoneHostReceipt {

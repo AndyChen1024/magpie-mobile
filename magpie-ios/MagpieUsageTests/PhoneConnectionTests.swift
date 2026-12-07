@@ -215,6 +215,115 @@ final class PhoneConnectionTests: XCTestCase {
         XCTAssertEqual(retained.offer, identity.offer)
         XCTAssertTrue(retained.privateKey == identity.privateKey)
         XCTAssertFalse(retained.requiresPairing)
+        XCTAssertNil(workspace.pairingCompletion, "A failed replacement never asks where the Mac opens")
+    }
+
+    func testPairingCompletionIsShownOnceAfterPairingAndNeverAfterReconnect() throws {
+        let owner = PhoneOwner(hostIdentity: "test-mac\nkey", deviceKey: "device")
+        var gate = PairingCompletionGate()
+        gate.connected(fromPairingCode: false, owner: owner, hostName: "Studio Mac")
+        XCTAssertNil(gate.completion, "An automatic reconnect is not a pairing")
+
+        gate.connected(fromPairingCode: true, owner: owner, hostName: "Studio Mac")
+        let done = try XCTUnwrap(gate.completion)
+        XCTAssertEqual(done.hostName, "Studio Mac")
+        XCTAssertEqual(done.owner, owner)
+        gate.connected(fromPairingCode: false, owner: owner, hostName: "Renamed Mac")
+        XCTAssertEqual(gate.completion, done, "A later reconnect neither replaces nor clears it")
+
+        gate.consume(done.id)
+        XCTAssertNil(gate.completion)
+        gate.consume(done.id)
+        gate.connected(fromPairingCode: false, owner: owner, hostName: "Studio Mac")
+        XCTAssertNil(gate.completion, "Answered once; a re-render or reconnect does not show it again")
+
+        gate.connected(fromPairingCode: true, owner: owner, hostName: "Studio Mac")
+        let next = try XCTUnwrap(gate.completion)
+        gate.consume(done.id)
+        XCTAssertEqual(gate.completion, next, "An older answer does not hide a newer pairing")
+        gate.clear()
+        XCTAssertNil(gate.completion, "A cancel, failure or new scan drops it")
+        gate.connected(fromPairingCode: true, owner: nil, hostName: "Studio Mac")
+        XCTAssertNil(gate.completion, "Nothing completes without a saved owner")
+    }
+
+    @MainActor
+    func testSavedPairingNamesItsOwnerByDigests() throws {
+        let store = PhoneIdentityStore(service: "tests.phone.\(UUID())")
+        defer { try? store.clear() }
+        let key = Curve25519.Signing.PrivateKey()
+        var identity = PhoneIdentityStore.Identity(key: key)
+        identity.offer = offerForTest()
+        try store.save(identity)
+        let workspace = PhoneWorkspace(store: store)
+        defer { workspace.backgrounded() }
+        XCTAssertNil(workspace.owner)
+        workspace.foregrounded()
+        workspace.backgrounded()
+        let owner = try XCTUnwrap(workspace.owner)
+        XCTAssertEqual(owner.hostIdentity, identity.offer?.hostIdentity)
+        XCTAssertEqual(owner.deviceKey, PhoneOwner.deviceKey(key.publicKey))
+        XCTAssertEqual(owner.deviceKey.count, 64)
+        XCTAssertEqual(workspace.pairedOwner, owner)
+        XCTAssertNil(workspace.pairingCompletion, "Restoring a saved pairing is not a new pairing")
+        XCTAssertTrue(workspace.beginScan())
+        workspace.finishScan(nil)
+        XCTAssertNil(workspace.pairingCompletion)
+    }
+
+    @MainActor
+    func testColdStartShowsRestoringUntilThePairingIsReadAndReconnectingNeverAsksWhereToOpen() throws {
+        let empty = PhoneIdentityStore(service: "tests.phone.\(UUID())")
+        defer { try? empty.clear() }
+        let fresh = PhoneWorkspace(store: empty)
+        // Before the Keychain answers, nothing says "not paired" and no scan can start.
+        XCTAssertEqual(fresh.status, .restoring)
+        XCTAssertFalse(fresh.canScan)
+        XCTAssertFalse(fresh.beginScan())
+        XCTAssertEqual(HostChip(fresh).status, .restoring)
+        fresh.backgrounded()
+        XCTAssertEqual(fresh.status, .restoring, "Leaving before the read decides nothing")
+        fresh.foregrounded()
+        XCTAssertEqual(fresh.status, .unpaired)
+        XCTAssertTrue(fresh.canScan)
+        fresh.backgrounded()
+        XCTAssertEqual(fresh.status, .unpaired)
+
+        let saved = PhoneIdentityStore(service: "tests.phone.\(UUID())")
+        defer { try? saved.clear() }
+        var identity = PhoneIdentityStore.Identity()
+        // A local port that refuses the connection, so nothing leaves this machine.
+        identity.offer = offerForTest(endpoint: "127.0.0.1:9", useTLS: false)
+        try saved.save(identity)
+        let paired = PhoneWorkspace(store: saved)
+        defer { paired.backgrounded() }
+        XCTAssertEqual(paired.status, .restoring)
+        paired.foregrounded()
+        XCTAssertEqual(paired.status, .connecting)
+        XCTAssertNotNil(paired.owner)
+        // Returning to the app reconnects the saved pairing. It is not a new pairing.
+        paired.backgrounded()
+        XCTAssertEqual(paired.status, .disconnected)
+        paired.foregrounded()
+        XCTAssertEqual(paired.status, .connecting)
+        XCTAssertNil(paired.pairingCompletion)
+    }
+
+    @MainActor
+    func testScriptedPhoneShowsItsSampleMacAndIgnoresPairingActions() {
+        let phone = PhoneWorkspace.scripted(hostName: "Fixture Mac")
+        XCTAssertTrue(phone.isScripted)
+        XCTAssertEqual(phone.status, .connected)
+        XCTAssertEqual(HostChip(phone), HostChip(name: "Fixture Mac", status: .online))
+        phone.foregrounded()
+        phone.pair(using: "magpie-mobile://pair#offer=x&ticket=y")
+        XCTAssertFalse(phone.beginScan())
+        phone.backgrounded()
+        // No saved identity was read or written, and no relay was opened.
+        XCTAssertNil(phone.owner)
+        XCTAssertNil(phone.session)
+        XCTAssertNil(phone.failure)
+        XCTAssertEqual(phone.status, .connected)
     }
 
     @MainActor

@@ -98,12 +98,18 @@ nonisolated struct UsageSummary: Equatable, Sendable {
 }
 
 nonisolated struct UsageRequestRow: Identifiable, Equatable, Sendable {
+    /// Position in the current result only. Never sent back to a host.
     let id: String
     let timestamp: Date?
     let agent: String?
     let model: String?
     let httpStatus: Int?
     let knownCost: Decimal?
+    var durationMillis: Int? = nil
+    var input: Int? = nil
+    var output: Int? = nil
+    var canceled = false
+    var failed = false
 }
 
 nonisolated struct UsageRequestList: Equatable, Sendable {
@@ -124,6 +130,11 @@ nonisolated struct UsageSnapshot: Equatable, Sendable {
     let range: UsageRange
     var overview: UsageLoad<UsageSummary> = .loading
     var requests: UsageLoad<UsageRequestList> = .loading
+    /// When the session last accepted an overview for this source and range. Set by the
+    /// session that read it, never by the page. Kept while a later read loads or fails.
+    var overviewReadAt: Date? = nil
+    /// When the session last accepted a page of requests. See `overviewReadAt`.
+    var requestsReadAt: Date? = nil
 }
 
 nonisolated enum UsageAction: Equatable, Sendable {
@@ -153,6 +164,8 @@ final class UsageWorkspace: ObservableObject {
     @Published private(set) var snapshot = UsageSnapshot(range: .today)
     @Published private(set) var observationID = UUID()
     @Published private(set) var storageIssue: UsageConnectionError?
+    /// True while the manual HTTPS page is open. The paired root leaves the source alone meanwhile.
+    @Published private(set) var showsManual = false
 
     let isFixture: Bool
     var canConnect: Bool { makeSession != nil }
@@ -161,7 +174,7 @@ final class UsageWorkspace: ObservableObject {
     private let makeSession: SessionFactory?
     private let parseOrigin: OriginParser
     private var session: (any UsageSession)?
-    private var source = UsageSource.manual
+    private(set) var source = UsageSource.manual
     private(set) var pairedIdentity: ObjectIdentifier?
     private var isPairedSessionCurrent: (() -> Bool)?
     private var hasRestored = false
@@ -180,6 +193,17 @@ final class UsageWorkspace: ObservableObject {
 
     // Avoid the isolated deinit crash on older Swift runtimes (Swift #88036).
     nonisolated deinit {}
+
+    /// The manual HTTPS page opened. It reads only the saved gateway, never the paired Mac.
+    func openManual() {
+        showsManual = true
+        activateManual()
+    }
+
+    /// The manual HTTPS page closed. The paired root binds its Mac again.
+    func closeManual() {
+        showsManual = false
+    }
 
     func activateManual() {
         if source != .manual {

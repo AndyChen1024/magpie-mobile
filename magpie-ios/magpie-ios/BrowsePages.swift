@@ -220,7 +220,7 @@ struct SettingsPage: View {
     @Binding var appearance: MagpieAppearance
 
     var body: some View {
-        MagpieDetail(title: String(localized: "Settings")) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Appearance")
                 .font(.headline)
                 .frame(maxWidth: .infinity, alignment: .leading)

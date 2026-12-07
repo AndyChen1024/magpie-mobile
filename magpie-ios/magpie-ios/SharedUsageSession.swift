@@ -102,7 +102,14 @@ nonisolated private final class SharedUsageObserver: NSObject, UsageObserver {
         case .month: range = .month
         default: range = .today
         }
-        continuation.yield(UsageSnapshot(range: range, overview: summary(state.summary), requests: requests(state.requests)))
+        continuation.yield(UsageSnapshot(range: range, overview: summary(state.summary), requests: requests(state.requests),
+                                         overviewReadAt: Self.date(state.summary.readAtMs),
+                                         requestsReadAt: Self.date(state.requests.readAtMs)))
+    }
+
+    /// The controller stamps a read when it accepts the result. Swift only converts it.
+    static func date(_ milliseconds: KotlinLong?) -> Date? {
+        milliseconds.map { Date(timeIntervalSince1970: Double($0.int64Value) / 1_000) }
     }
 
     private func summary(_ state: SummaryState) -> UsageLoad<UsageSummary> {
@@ -133,7 +140,11 @@ nonisolated private final class SharedUsageObserver: NSObject, UsageObserver {
                 let date = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(row.timestamp))
                     ?? (try? Date.ISO8601FormatStyle().parse(row.timestamp))
                 return UsageRequestRow(id: String(index), timestamp: date, agent: row.agent, model: row.model,
-                                       httpStatus: row.httpStatus?.intValue, knownCost: row.costUsd.flatMap { money($0.doubleValue) })
+                                       httpStatus: row.httpStatus?.intValue, knownCost: row.costUsd.flatMap { money($0.doubleValue) },
+                                       durationMillis: row.durationMillis.flatMap { Int(exactly: $0.int64Value) },
+                                       input: row.input.flatMap { Int(exactly: $0.int64Value) },
+                                       output: row.output.flatMap { Int(exactly: $0.int64Value) },
+                                       canceled: row.canceled, failed: row.failed)
             }
             return .loaded(.init(rows: rows, total: state.total?.intValue ?? rows.count, next: next))
         default: return .loading

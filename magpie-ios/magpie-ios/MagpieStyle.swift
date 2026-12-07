@@ -229,6 +229,21 @@ struct MagpieSegments<Option: Hashable>: View {
     }
 }
 
+/// A small label for pages backed by sample data or with nothing from the host yet.
+struct MagpieBadge: View {
+    @Environment(\.magpieTheme) private var theme
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(theme.muted)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(theme.control, in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
 struct MagpieDetail<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.magpieTheme) private var theme
@@ -254,5 +269,48 @@ struct MagpieDetail<Content: View>: View {
                 }
             }
         }
+    }
+}
+
+/// One line that opens to its full text. Collapsed by default, so a long note never crowds a thread.
+struct CollapsibleNote: View {
+    @Environment(\.magpieTheme) private var theme
+    @State private var expanded = false
+    let summary: Text
+    let detail: Text
+    var systemImage = "info.circle"
+
+    var body: some View {
+        Button {
+            expanded.toggle()
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Image(systemName: systemImage)
+                        .accessibilityHidden(true)
+                    summary
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+                if expanded {
+                    detail
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .foregroundStyle(theme.secondary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(theme.control)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(expanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
     }
 }

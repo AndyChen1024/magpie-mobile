@@ -624,6 +624,26 @@
         }
       }
     },
+    "Fixture Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "样例 Mac"
+          }
+        }
+      }
+    },
+    "Fixture data · no Mac · %lld sent" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "样例数据 · 不连接 Mac · 已发送 %lld 次"
+          }
+        }
+      }
+    },
     "Gateway" : {
       "localizations" : {
         "zh-Hans" : {
@@ -690,6 +710,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "命中率 %@"
+          }
+        }
+      }
+    },
+    "Read-only session" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读会话"
+          }
+        }
+      }
+    },
+    "Restoring connection" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在恢复连接"
+          }
+        }
+      }
+    },
+    "Restoring connection. Opens Connect Phone." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在恢复连接。打开「连接手机」"
+          }
+        }
+      }
+    },
+    "Restoring connection…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在恢复连接…"
+          }
+        }
+      }
+    },
+    "Sample mode does not connect to a Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "样例模式不连接 Mac"
+          }
+        }
+      }
+    },
+    "Scripted sessions in memory. Add [lost] to a follow-up to lose its reply and its first check." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内存中的脚本会话。在追问中加入 [lost]，可模拟回执和首次核对丢失。"
+          }
+        }
+      }
+    },
+    "This run shows scripted Codex sessions only. Pairing, usage and Manual HTTPS are off, and nothing is read from or sent to your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次运行只显示脚本化的 Codex 会话样例。配对、用量和手动 HTTPS 均已关闭，不会读取或发送任何内容到你的 Mac。"
           }
         }
       }
@@ -3100,6 +3190,626 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请选择已开启局域网共享的 Magpie 网关。更换主机时，请输入新主机的密钥。"
+          }
+        }
+      }
+    },
+    "%@, %@. Opens Connect Phone." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@，%@。打开「连接手机」"
+          }
+        }
+      }
+    },
+    "%lld ms" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 毫秒"
+          }
+        }
+      }
+    },
+    "A follow-up in another session is still open. You can edit here, and send after going back to settle it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一会话的追问尚待确认。可以先编辑，回到原线程处理后再发送。"
+          }
+        }
+      }
+    },
+    "A follow-up saved on this phone can’t be read or matched to a Mac and device. It may already have run. Check the session on the original Mac, then remove the record to send new follow-ups." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台手机保存的一条追问无法读取，或无法确认属于哪台 Mac 和设备身份，它可能已在 Mac 执行。请先在原 Mac 上核对该会话，再移除此记录以继续发送。"
+          }
+        }
+      }
+    },
+    "Accepted by your Mac. Starting Codex…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 已接受，正在启动 Codex…"
+          }
+        }
+      }
+    },
+    "Back to the original thread" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到原线程"
+          }
+        }
+      }
+    },
+    "Canceled" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消"
+          }
+        }
+      }
+    },
+    "Check an earlier follow-up on the original Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旧追问需在原 Mac 核对"
+          }
+        }
+      }
+    },
+    "Check delivery" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "核对送达"
+          }
+        }
+      }
+    },
+    "Checked, remove record" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已核对，移除记录"
+          }
+        }
+      }
+    },
+    "Choose what this Mac opens to." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择这台 Mac 打开时显示的页面。"
+          }
+        }
+      }
+    },
+    "Connect a Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接 Mac"
+          }
+        }
+      }
+    },
+    "Connect Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接 Mac"
+          }
+        }
+      }
+    },
+    "Connect Mac. Opens Connect Phone." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接 Mac。打开「连接手机」"
+          }
+        }
+      }
+    },
+    "Connected to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已连接 %@"
+          }
+        }
+      }
+    },
+    "Connecting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在连接"
+          }
+        }
+      }
+    },
+    "Connections" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接"
+          }
+        }
+      }
+    },
+    "Continue last session" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续上次会话"
+          }
+        }
+      }
+    },
+    "Continue where you left off" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续上次"
+          }
+        }
+      }
+    },
+    "Delivered to your Mac. Waiting for the outcome. It will not be sent again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已送达 Mac，正在等待结果，不会再次发送。"
+          }
+        }
+      }
+    },
+    "Demo data" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "演示数据"
+          }
+        }
+      }
+    },
+    "Demo sessions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "示例会话"
+          }
+        }
+      }
+    },
+    "Demo usage" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "示例用量"
+          }
+        }
+      }
+    },
+    "Disconnected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已断开"
+          }
+        }
+      }
+    },
+    "Disconnected from your Mac. The list is from the last read. Reconnect from Connect Phone." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已与 Mac 断开。列表为上次读取的内容，可在「连接手机」重新连接。"
+          }
+        }
+      }
+    },
+    "Duration" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "耗时"
+          }
+        }
+      }
+    },
+    "Earlier" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更早"
+          }
+        }
+      }
+    },
+    "Errors" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "错误请求"
+          }
+        }
+      }
+    },
+    "Failed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "失败"
+          }
+        }
+      }
+    },
+    "Failed · %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "失败 · %@"
+          }
+        }
+      }
+    },
+    "Jump to latest" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到最新"
+          }
+        }
+      }
+    },
+    "Last successful read before this error: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次成功读取：%@"
+          }
+        }
+      }
+    },
+    "Last successful read: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近成功读取：%@"
+          }
+        }
+      }
+    },
+    "Manual HTTPS usage" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手动 HTTPS 用量"
+          }
+        }
+      }
+    },
+    "May have run on your Mac. The receipt was lost and the follow-up was not sent again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能已在 Mac 执行。回执丢失，这条追问没有再次发送。"
+          }
+        }
+      }
+    },
+    "No calls in this time range." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此时段没有调用。"
+          }
+        }
+      }
+    },
+    "No requests in this time range." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此时段没有请求。"
+          }
+        }
+      }
+    },
+    "Not connected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未接入"
+          }
+        }
+      }
+    },
+    "Not now" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂不选择"
+          }
+        }
+      }
+    },
+    "Not provided" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未提供"
+          }
+        }
+      }
+    },
+    "Number of calls" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调用次数"
+          }
+        }
+      }
+    },
+    "Online" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在线"
+          }
+        }
+      }
+    },
+    "Other connection: Manual HTTPS" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他连接方式：手动 HTTPS"
+          }
+        }
+      }
+    },
+    "Pair again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需重新配对"
+          }
+        }
+      }
+    },
+    "Pair this phone with a Mac to continue its Codex sessions here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将手机与 Mac 配对后，可在这里继续它的 Codex 会话。"
+          }
+        }
+      }
+    },
+    "Project not provided" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "项目未提供"
+          }
+        }
+      }
+    },
+    "Ran on your Mac but did not complete. %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在 Mac 执行但未完成。%@"
+          }
+        }
+      }
+    },
+    "Recent sessions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "近期会话"
+          }
+        }
+      }
+    },
+    "Result" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "结果"
+          }
+        }
+      }
+    },
+    "Routing and extensions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "路由与扩展"
+          }
+        }
+      }
+    },
+    "Sample data for a walkthrough. Nothing here comes from your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以下为演示用样例数据，均不来自你的 Mac。"
+          }
+        }
+      }
+    },
+    "Sending is paused until the earlier follow-up is checked and removed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "核对并移除旧追问记录前，暂不能发送。"
+          }
+        }
+      }
+    },
+    "The 7-day window to check this follow-up has passed. Review the session before sending again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追问核对期限（7 天）已过，无法再向 Mac 查询结果。请先查看会话。"
+          }
+        }
+      }
+    },
+    "This Mac no longer authorizes this device. Scan a new pairing code to continue." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 已不再授权此设备。请扫描新的配对码继续。"
+          }
+        }
+      }
+    },
+    "This session is running on your Mac. Keep editing and send when it finishes." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个会话正在 Mac 上运行。可以继续编辑，结束后再发送。"
+          }
+        }
+      }
+    },
+    "today %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今天 %@"
+          }
+        }
+      }
+    },
+    "View demo sessions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看示例会话"
+          }
+        }
+      }
+    },
+    "View sessions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看会话"
+          }
+        }
+      }
+    },
+    "View usage" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看用量"
+          }
+        }
+      }
+    },
+    "Workspace" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区"
+          }
+        }
+      }
+    },
+    "Yesterday" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "昨天"
+          }
+        }
+      }
+    },
+    "Your Mac confirmed it never received this, so Codex did not run it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 已确认未送达，Codex 没有执行它。"
           }
         }
       }

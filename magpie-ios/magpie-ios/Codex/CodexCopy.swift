@@ -7,6 +7,34 @@ enum CodexCopy {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Untitled session") : title
     }
 
+    /// Project labels by `cwd`: the last path component, with one more where two
+    /// different paths end the same, so same-named threads stay distinguishable.
+    static func projects(_ sessions: [CodexSession]) -> [String: String] {
+        let paths = Set(sessions.map(\.cwd))
+        func components(_ path: String) -> [String] { path.split(separator: "/").map(String.init) }
+        let lastNames = paths.reduce(into: [String: Set<String>]()) { names, path in
+            if let last = components(path).last { names[last, default: []].insert(path) }
+        }
+        return paths.reduce(into: [:]) { labels, path in
+            let parts = components(path)
+            guard let last = parts.last else { return }
+            labels[path] = (lastNames[last]?.count ?? 0) > 1 && parts.count > 1
+                ? parts.suffix(2).joined(separator: "/") : last
+        }
+    }
+
+    static func project(_ cwd: String, in labels: [String: String]) -> String {
+        labels[cwd] ?? String(localized: "Project not provided")
+    }
+
+    /// Today's times show the hour only. Older ones add the date.
+    static func time(_ updatedAt: Int64, now: Date = .now, calendar: Calendar = .current) -> String {
+        let date = Date(timeIntervalSince1970: Double(updatedAt))
+        return calendar.isDate(date, inSameDayAs: now)
+            ? date.formatted(.dateTime.hour().minute())
+            : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
     static func activity(_ entry: CodexEntry) -> String {
         switch entry.activity {
         case "command": String(localized: "Ran \(entry.text)")
@@ -28,14 +56,17 @@ enum CodexCopy {
         if send.checking { return String(localized: "Asking your Mac what it received…") }
         let text: String = switch send.phase {
         case .sending: String(localized: "Sending…")
-        case .deliveryUnknown: String(localized: "Delivery unknown. The reply from your Mac was lost. This message was not sent again.")
-        case .notDelivered: String(localized: "Your Mac has no record of this message, so Codex did not run it.")
-        case .accepted: String(localized: "Received by your Mac. Starting Codex…")
+        // Proof of delivery overrules the lost receipt. It is never sent again.
+        case .deliveryUnknown where send.delivered || send.inHistory:
+            String(localized: "Delivered to your Mac. Waiting for the outcome. It will not be sent again.")
+        case .deliveryUnknown: String(localized: "May have run on your Mac. The receipt was lost and the follow-up was not sent again.")
+        case .notDelivered: String(localized: "Your Mac confirmed it never received this, so Codex did not run it.")
+        case .accepted: String(localized: "Accepted by your Mac. Starting Codex…")
         case .running: String(localized: "Codex is replying…")
         case .completed: String(localized: "Completed. Updating history…")
-        case .failed: String(localized: "Did not complete. \(error(send.error))")
+        case .failed: String(localized: "Ran on your Mac but did not complete. \(error(send.error))")
         case .interrupted: String(localized: "Interrupted. \(error(send.error))")
-        case .expired: String(localized: "This follow-up is more than 7 days old and can no longer be checked. Review the session before sending it again.")
+        case .expired: String(localized: "The 7-day window to check this follow-up has passed. Review the session before sending again.")
         default: ""
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)

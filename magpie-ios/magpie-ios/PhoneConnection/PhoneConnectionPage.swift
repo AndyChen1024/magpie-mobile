@@ -11,7 +11,15 @@ struct PhoneConnectionPage: View {
         VStack(alignment: .leading, spacing: 16) {
             MagpieCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    if workspace.status == .connecting {
+                    if workspace.isScripted {
+                        MagpieMessage(title: String(localized: "Sample mode does not connect to a Mac"),
+                                      message: String(localized: "This run shows scripted Codex sessions only. Pairing, usage and Manual HTTPS are off, and nothing is read from or sent to your Mac."),
+                                      icon: "testtube.2")
+                            .accessibilityIdentifier("phone-fixture")
+                    } else if workspace.status == .restoring {
+                        ProgressView("Restoring connection…")
+                            .accessibilityIdentifier("phone-restoring")
+                    } else if workspace.status == .connecting {
                         ProgressView("Connecting to Mac…")
                             .accessibilityIdentifier("phone-connecting")
                     } else {
@@ -19,16 +27,22 @@ struct PhoneConnectionPage: View {
                             .font(.headline)
                             .accessibilityIdentifier(statusIdentifier)
                     }
-                    if let host = workspace.host {
-                        Text(host.displayName)
+                    if let name = workspace.host?.displayName ?? workspace.lastHostName {
+                        Text(name)
                             .font(.body)
                             .privacySensitive()
                             .accessibilityIdentifier("phone-mac-name")
                     }
-                    if workspace.status == .unpaired || workspace.status == .authorizationExpired {
+                    if workspace.status == .unpaired {
                         Text("Open Connect Phone in Magpie on your Mac and generate a pairing code.")
                             .font(.subheadline)
                             .foregroundStyle(theme.muted)
+                    } else if workspace.status == .authorizationExpired {
+                        // Only a new code helps. The old identity is not offered for reconnecting.
+                        Text("This Mac no longer authorizes this device. Scan a new pairing code to continue.")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.muted)
+                            .accessibilityIdentifier("phone-revoked")
                     }
                     if let failure = workspace.failure {
                         Text(message(for: failure))
@@ -57,6 +71,15 @@ struct PhoneConnectionPage: View {
 
     @ViewBuilder
     private var actions: some View {
+        if workspace.isScripted {
+            EmptyView()
+        } else {
+            statusActions
+        }
+    }
+
+    @ViewBuilder
+    private var statusActions: some View {
         switch workspace.status {
         case .unpaired, .authorizationExpired:
             pairingActions
@@ -76,7 +99,7 @@ struct PhoneConnectionPage: View {
             .accessibilityIdentifier("phone-reconnect")
 
             pairingActions
-        case .connecting:
+        case .connecting, .restoring:
             EmptyView()
         }
     }
@@ -107,6 +130,7 @@ struct PhoneConnectionPage: View {
 
     private var statusTitle: LocalizedStringKey {
         switch workspace.status {
+        case .restoring: "Restoring connection…"
         case .unpaired: "Phone Not Paired"
         case .connecting: "Connecting to Mac…"
         case .connected: "Mac Connected"
@@ -117,6 +141,7 @@ struct PhoneConnectionPage: View {
 
     private var statusIcon: String {
         switch workspace.status {
+        case .restoring: "arrow.triangle.2.circlepath"
         case .unpaired: "iphone"
         case .connecting: "link"
         case .connected: "checkmark.circle"
@@ -127,6 +152,7 @@ struct PhoneConnectionPage: View {
 
     private var statusIdentifier: String {
         switch workspace.status {
+        case .restoring: "phone-restoring"
         case .unpaired: "phone-unpaired"
         case .connecting: "phone-connecting"
         case .connected: "phone-connected"

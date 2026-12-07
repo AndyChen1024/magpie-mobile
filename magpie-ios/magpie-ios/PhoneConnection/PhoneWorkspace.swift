@@ -1,26 +1,45 @@
 #if os(iOS)
 import Combine
+import CryptoKit
 import Foundation
 import UIKit
 
 @MainActor
 final class PhoneWorkspace: ObservableObject {
     enum Status: Equatable {
+        /// The saved pairing has not been read yet. Nothing about the Mac is known.
+        case restoring
         case unpaired, connecting, connected, disconnected, authorizationExpired
     }
 
-    @Published private(set) var status: Status = .unpaired
-    @Published private(set) var host: PhoneHostReceipt?
+    /// Starts as `.restoring` so a cold start never shows "not paired" before the Keychain answers.
+    @Published private(set) var status: Status = .restoring
+    @Published private(set) var host: PhoneHostReceipt? {
+        didSet { if let host { lastHostName = host.displayName } }
+    }
     @Published private(set) var failure: PhoneConnectionError?
     @Published private(set) var isReading = false
     @Published private(set) var session: PhoneRelay?
     @Published private(set) var isScanning = false
+    /// The saved pairing's Mac and device identity, also while offline or after the Mac revoked it.
+    @Published private(set) var owner: PhoneOwner?
+    /// The name the current Mac last verified. Only a label while it is offline.
+    @Published private(set) var lastHostName: String?
+    /// A pairing the person started that finished with a verified Mac and is not answered yet.
+    @Published private(set) var pairingCompletion: PairingCompletion?
 
     var pairedHostIdentity: String? { identity?.requiresPairing == false ? identity?.offer?.hostIdentity : nil }
+    /// The owner while the Mac still authorizes this device.
+    var pairedOwner: PhoneOwner? { identity?.requiresPairing == false ? owner : nil }
     var canScan: Bool { !isScanning && (status == .unpaired || status == .authorizationExpired || status == .disconnected) }
 
     private let store: PhoneIdentityStore
-    private var identity: PhoneIdentityStore.Identity?
+    private var identity: PhoneIdentityStore.Identity? {
+        didSet { updateOwner() }
+    }
+    private var completions = PairingCompletionGate() {
+        didSet { if pairingCompletion != completions.completion { pairingCompletion = completions.completion } }
+    }
     private var relay: PhoneRelay?
     private var operation: Task<Void, Never>?
     private var retry: Task<Void, Never>?
@@ -29,6 +48,10 @@ final class PhoneWorkspace: ObservableObject {
     private var retrySeconds: UInt64 = 1
     private var active = false
     private var closeConnectingSocket: (() -> Void)?
+    /// The saved pairing was read at least once.
+    private var restored = false
+    /// Debug fixtures only: shows a scripted Mac and never reads the Keychain or opens a relay.
+    private(set) var isScripted = false
 
     init(store: PhoneIdentityStore = .init()) {
         self.store = store
@@ -42,11 +65,14 @@ final class PhoneWorkspace: ObservableObject {
     }
 
     func foregrounded() {
-        guard !active else { return }
+        guard !active, !isScripted else { return }
         active = true
         do {
             if identity == nil { identity = try store.read() }
-            if identity?.requiresPairing == true {
+            restored = true
+            if identity?.offer == nil {
+                status = .unpaired
+            } else if identity?.requiresPairing == true {
                 status = .authorizationExpired
             } else if let offer = identity?.offer {
                 if isScanning {
@@ -56,13 +82,17 @@ final class PhoneWorkspace: ObservableObject {
                 }
             }
         } catch {
+            // Read again on the next foreground. Until then the phone can't use its pairing.
+            status = .unpaired
             failure = .secureStorage
         }
     }
 
     func backgrounded() {
+        guard !isScripted else { return }
         active = false
         stopConnection()
+        guard restored else { return }
         if identity?.requiresPairing == true {
             status = .authorizationExpired
         } else {
@@ -71,7 +101,7 @@ final class PhoneWorkspace: ObservableObject {
     }
 
     func beginScan() -> Bool {
-        guard canScan else { return false }
+        guard canScan, !isScripted else { return false }
         isScanning = true
         stopConnection()
         return true
@@ -88,7 +118,8 @@ final class PhoneWorkspace: ObservableObject {
     }
 
     func pair(using link: String) {
-        guard canScan else { return }
+        guard canScan, !isScripted else { return }
+        completions.clear()
         do {
             let pairing = try PhonePairingLink(link)
             if identity == nil { identity = try store.read() }
@@ -108,6 +139,11 @@ final class PhoneWorkspace: ObservableObject {
     func reconnect() {
         guard !isScanning, status == .disconnected, let offer = identity?.offer, pairedHostIdentity != nil else { return }
         connect(to: offer)
+    }
+
+    /// Answers a finished pairing. Re-rendering never shows a consumed one again.
+    func consumePairingCompletion(_ id: UUID) {
+        completions.consume(id)
     }
 
     func authorizationLost(on session: PhoneRelay) {
@@ -188,6 +224,8 @@ final class PhoneWorkspace: ObservableObject {
                 operation = nil
                 watch(next, attempt: current)
                 session = next
+                // Only a code the person scanned or pasted asks where this Mac should open.
+                completions.connected(fromPairingCode: ticket != nil, owner: owner, hostName: receipt.displayName)
             } catch {
                 guard current == attempt else { return }
                 if (error as? PhoneConnectionError) == .notAuthorized {
@@ -201,6 +239,16 @@ final class PhoneWorkspace: ObservableObject {
                 }
             }
         }
+    }
+
+    private func updateOwner() {
+        let next: PhoneOwner? = identity.flatMap { saved in
+            guard let offer = saved.offer, let key = try? saved.signingKey() else { return nil }
+            return PhoneOwner(hostIdentity: offer.hostIdentity, deviceKey: PhoneOwner.deviceKey(key.publicKey))
+        }
+        guard owner != next else { return }
+        if owner?.hostIdentity != next?.hostIdentity { lastHostName = nil }
+        owner = next
     }
 
     private func validateHost(_ receipt: PhoneHostReceipt) throws {
@@ -269,6 +317,7 @@ final class PhoneWorkspace: ObservableObject {
     private func stopConnection() {
         // Invalidate callbacks before closing the socket or cancelling tasks.
         attempt = UUID()
+        completions.clear()
         operation?.cancel()
         retry?.cancel()
         monitor?.cancel()
@@ -283,4 +332,18 @@ final class PhoneWorkspace: ObservableObject {
         isReading = false
     }
 }
+#if DEBUG
+extension PhoneWorkspace {
+    /// A phone that shows one connected, scripted Mac. It has no identity, store reads or relay,
+    /// so a fixture run can never reach the person's own Mac. Debug builds only.
+    static func scripted(hostName: String) -> PhoneWorkspace {
+        let phone = PhoneWorkspace(store: PhoneIdentityStore(service: "fixture.never-read"))
+        phone.isScripted = true
+        phone.restored = true
+        phone.lastHostName = hostName
+        phone.status = .connected
+        return phone
+    }
+}
+#endif
 #endif

@@ -137,6 +137,41 @@ final class UsagePlatformTests: XCTestCase {
         XCTAssertEqual(manualStarts, 1)
     }
 
+    func testSessionsWithoutReadTimesNeverGetOneFromTheWorkspace() async throws {
+        let store = TestCredentialStore()
+        let session = TestUsageSession()
+        let workspace = UsageWorkspace(store: store, makeSession: { _ in session })
+        try workspace.connect(address: "https://magpie.example.test", key: "sample")
+        let observation = Task { await workspace.observe() }
+        defer { observation.cancel() }
+        session.emit(.init(range: .today, overview: .empty, requests: .empty))
+        let arrived = await awaitState(workspace, .empty, range: .today)
+        XCTAssertTrue(arrived)
+        XCTAssertNil(workspace.snapshot.overviewReadAt)
+        XCTAssertNil(workspace.snapshot.requestsReadAt)
+    }
+
+    func testManualPageTakesTheSourceOnlyWhileOpen() throws {
+        let store = TestCredentialStore()
+        try store.save(UsageCredential(origin: UsageOrigin("https://manual.example.test"), key: "manual-key"))
+        let paired = TestUsageSession()
+        let manual = TestUsageSession()
+        let workspace = UsageWorkspace(store: store, makeSession: { _ in manual })
+        workspace.bindPaired(identity: ObjectIdentifier(paired), isCurrent: { true }) { paired }
+        XCTAssertEqual(workspace.source, .paired)
+        workspace.openManual()
+        XCTAssertTrue(workspace.showsManual)
+        XCTAssertEqual(workspace.source, .manual)
+        XCTAssertEqual(workspace.origin?.address, "https://manual.example.test")
+        workspace.closeManual()
+        XCTAssertFalse(workspace.showsManual)
+        // The paired root binds again; the saved gateway credential stays untouched.
+        workspace.bindPaired(identity: ObjectIdentifier(paired), isCurrent: { true }) { paired }
+        XCTAssertEqual(workspace.source, .paired)
+        XCTAssertNil(workspace.origin)
+        XCTAssertEqual(store.saved?.key, "manual-key")
+    }
+
     func testRestoreAndForegroundKeepSessionAndUserIntent() throws {
         let store = TestCredentialStore()
         try store.save(UsageCredential(origin: UsageOrigin("https://magpie.example.test"), key: "sample"))
@@ -291,6 +326,75 @@ final class UsagePlatformTests: XCTestCase {
             return list.rows.map(\.model) == ["after-regrant"]
         }
         XCTAssertEqual(offsets, [0, 1, 0])
+    }
+
+    func testReadTimeComesFromTheSharedControllerAndClearsOnRangeChange() async throws {
+        let workspace = UsageWorkspace(store: TestCredentialStore())
+        var available = true
+        var calls = 0
+        let observation = observePaired(workspace) { type, _ in
+            XCTAssertEqual(type, "usage.summary")
+            calls += 1
+            return Data((available
+                ? #"{"usage":{"calls":2,"errors":0,"input":3,"output":1,"cost":0,"unpriced":2}}"#
+                : #"{"error":"usage_unavailable"}"#).utf8)
+        }
+        defer { observation.cancel() }
+        let start = Date()
+        // A first read shows only its loading state.
+        XCTAssertNil(workspace.snapshot.overviewReadAt)
+        await waitFor("Accepted overview carries its read time") {
+            guard case .loaded = workspace.snapshot.overview else { return false }
+            return workspace.snapshot.overviewReadAt != nil
+        }
+        let read = try XCTUnwrap(workspace.snapshot.overviewReadAt)
+        XCTAssertGreaterThanOrEqual(read.timeIntervalSince(start), -1)
+        XCTAssertLessThanOrEqual(read.timeIntervalSinceNow, 1)
+        XCTAssertNil(workspace.snapshot.requestsReadAt, "Requests were not read")
+
+        available = false
+        workspace.refresh()
+        await waitFor("A failed read keeps the last success") {
+            workspace.snapshot.overview == .failed(.usageUnavailable)
+        }
+        XCTAssertEqual(workspace.snapshot.overviewReadAt, read)
+
+        workspace.select(.week)
+        XCTAssertNil(workspace.snapshot.overviewReadAt, "Another range has no read yet")
+        await waitFor("The new range failed without a success") {
+            workspace.snapshot.range == .week && workspace.snapshot.overview == .failed(.usageUnavailable)
+        }
+        XCTAssertNil(workspace.snapshot.overviewReadAt)
+        XCTAssertEqual(calls, 3)
+    }
+
+    func testRequestRowsBridgeDurationTokensAndOutcome() async throws {
+        let workspace = UsageWorkspace(store: TestCredentialStore())
+        workspace.select(.requests)
+        let observation = observePaired(workspace) { _, _ in
+            let rows: [[String: Any]] = [
+                ["t": "2026-11-25T10:01:05Z", "model": "served", "status": 500, "ms": 1250, "in": 40, "out": 10],
+                ["t": "2026-11-25T10:00:05Z", "model": "stopped", "canceled": true],
+            ]
+            let usage: [String: Any] = ["offset": 0, "total": 2, "rows": rows]
+            return try JSONSerialization.data(withJSONObject: ["v": 1, "type": "result", "id": "page", "usage": usage])
+        }
+        defer { observation.cancel() }
+        await waitFor("Rows bridged") {
+            guard case let .loaded(list) = workspace.snapshot.requests else { return false }
+            return list.rows.count == 2
+        }
+        guard case let .loaded(list) = workspace.snapshot.requests else { return XCTFail("Rows missing") }
+        XCTAssertEqual(list.rows[0].durationMillis, 1250)
+        XCTAssertEqual(list.rows[0].input, 40)
+        XCTAssertEqual(list.rows[0].output, 10)
+        XCTAssertTrue(list.rows[0].failed)
+        XCTAssertFalse(list.rows[0].canceled)
+        XCTAssertNil(list.rows[1].durationMillis)
+        XCTAssertNil(list.rows[1].input)
+        XCTAssertTrue(list.rows[1].canceled)
+        XCTAssertFalse(list.rows[1].failed)
+        XCTAssertNotNil(workspace.snapshot.requestsReadAt)
     }
 
     private func observePaired(

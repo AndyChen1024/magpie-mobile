@@ -28,7 +28,7 @@ private final class FixtureUsageSession: UsageSession {
 
     init(_ scenario: UsageFixtureScenario) {
         self.scenario = scenario
-        state = Self.initial(scenario, range: .today)
+        state = Self.stamped(Self.initial(scenario, range: .today))
     }
 
     nonisolated deinit {}
@@ -68,6 +68,7 @@ private final class FixtureUsageSession: UsageSession {
         default:
             break
         }
+        state = Self.stamped(state)
         for continuation in continuations.values { continuation.yield(state) }
     }
 
@@ -90,6 +91,22 @@ private final class FixtureUsageSession: UsageSession {
         }
     }
 
+    /// Fixed read time, as a session reports it after accepting a result.
+    private static let readAt = Date(timeIntervalSince1970: 1_785_096_000)
+
+    private static func stamped(_ snapshot: UsageSnapshot) -> UsageSnapshot {
+        var stamped = snapshot
+        switch snapshot.overview {
+        case .loaded, .empty: stamped.overviewReadAt = readAt
+        default: break
+        }
+        switch snapshot.requests {
+        case .loaded, .empty: stamped.requestsReadAt = readAt
+        default: break
+        }
+        return stamped
+    }
+
     private static let summary = UsageSummary(
         calls: 3, errors: 1, input: 120, output: 30,
         knownCost: Decimal(sign: .plus, exponent: -3, significand: 125), unpriced: 1
@@ -102,7 +119,8 @@ private final class FixtureUsageSession: UsageSession {
     private static func row(_ index: Int) -> UsageRequestRow {
         .init(id: "sample-\(index)", timestamp: Date(timeIntervalSince1970: 1_785_096_000 - Double(index) * 60),
               agent: "Codex", model: String(localized: "Sample Model \(index)"), httpStatus: index == 1 ? nil : 200,
-              knownCost: index == 1 ? nil : 0)
+              knownCost: index == 1 ? nil : 0, durationMillis: index == 1 ? nil : 1_250,
+              input: index == 1 ? nil : 40, output: index == 1 ? nil : 10)
     }
 }
 #endif

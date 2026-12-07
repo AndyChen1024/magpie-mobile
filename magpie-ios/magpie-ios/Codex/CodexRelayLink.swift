@@ -6,20 +6,22 @@ import Foundation
 @MainActor
 protocol CodexRelayConnection: AnyObject {
     var hostIdentity: String { get }
+    /// The device key the Mac authorized on this connection.
+    var deviceKey: String? { get }
     var events: AnyPublisher<Data, Never> { get }
     func exchange(type: String, fields: Data, timeout: TimeInterval) async throws -> Data
 }
 
 extension PhoneRelay: CodexRelayConnection {}
 
-/// Adapts an authorized relay for one Mac to the shared controller.
+/// Adapts an authorized relay for one Mac and device identity to the shared controller.
 final class CodexRelayLink: NSObject, CodexLink {
     private struct Exchange {
         let task: Task<Void, Never>
         let complete: (String?, (any Error)?) -> Void
     }
 
-    private let hostIdentity: String
+    private let owner: PhoneOwner
     private let authorizationLost: (any CodexRelayConnection) -> Void
     private var session: (any CodexRelayConnection)?
     private var events: AnyCancellable?
@@ -27,13 +29,14 @@ final class CodexRelayLink: NSObject, CodexLink {
     private var generation = UUID()
     private var exchanges: [UUID: Exchange] = [:]
 
-    init(hostIdentity: String, authorizationLost: @escaping (any CodexRelayConnection) -> Void) {
-        self.hostIdentity = hostIdentity
+    init(owner: PhoneOwner, authorizationLost: @escaping (any CodexRelayConnection) -> Void) {
+        self.owner = owner
         self.authorizationLost = authorizationLost
     }
 
     func setSession(_ next: (any CodexRelayConnection)?) {
-        let accepted = next.flatMap { $0.hostIdentity == hostIdentity ? $0 : nil }
+        // The Mac looks up follow-ups by device, so a connection for another device key is refused.
+        let accepted = next.flatMap { $0.hostIdentity == owner.hostIdentity && $0.deviceKey == owner.deviceKey ? $0 : nil }
         guard session !== accepted else { return }
         let hadSession = session != nil
         invalidateSession()

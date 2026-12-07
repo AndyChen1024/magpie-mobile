@@ -4,93 +4,131 @@ import UIKit
 #endif
 
 #if os(iOS)
+/// The Usage root. It always reads the paired Mac; manual HTTPS and samples open elsewhere.
 struct PairedUsagePage: View {
+    @Environment(\.magpieTheme) private var theme
     @ObservedObject var workspace: UsageWorkspace
     @ObservedObject var phone: PhoneWorkspace
+    /// Usage is the root on screen. Only then does it start reading the Mac.
+    let visible: Bool
     let onOpenPhone: () -> Void
+    let onOpenManual: () -> Void
+    let onOpenDemo: () -> Void
 
     var body: some View {
-        #if canImport(MagpieShared)
-        if workspace.canConnect && !workspace.isFixture {
-            PairedUsageContent(workspace: workspace, phone: phone, onOpenPhone: onOpenPhone)
-        } else {
-            UsagePage(workspace: workspace)
-        }
-        #else
-        UsagePage(workspace: workspace)
-        #endif
-    }
-}
-
-#if canImport(MagpieShared)
-private struct PairedUsageContent: View {
-    @ObservedObject var workspace: UsageWorkspace
-    @ObservedObject var phone: PhoneWorkspace
-    let onOpenPhone: () -> Void
-
-    @AppStorage("usage.source") private var source = UsageSource.paired
-    @State private var showsDemo = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if showsDemo {
-                Button {
-                    showsDemo = false
-                } label: {
-                    Label("Back to LAN Usage", systemImage: "chevron.left")
-                }
-                .frame(minHeight: 44)
-                UsageDemoPage()
-            } else {
-                MagpieSegments(title: String(localized: "Usage Source"), options: UsageSource.allCases, selection: Binding(
-                    get: { source }, set: { value in
-                        source = value
-                        sync(value, session: phone.session)
-                    }
-                ), label: \.title)
-                .accessibilityIdentifier("usage-source")
-
-                if source == .manual {
-                    UsagePage(workspace: workspace)
-                } else if let session = phone.session, workspace.pairedIdentity == ObjectIdentifier(session) {
-                    let hostName = phone.host.flatMap { $0.hostID == session.hostID ? $0.displayName : nil }
-                    UsagePage(workspace: workspace, pairedHostName: hostName ?? "")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                if let session = boundSession {
+                    let name = phone.host.flatMap { $0.hostID == session.hostID ? $0.displayName : nil }
+                    UsagePage(workspace: workspace, pairedHostName: name ?? phone.lastHostName ?? "Mac", phone: phone)
                         .id(ObjectIdentifier(session))
                 } else {
                     pairedConnection
-                    Button("View Demo Usage", action: { showsDemo = true })
+                    Button("View Demo Usage", action: onOpenDemo)
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("usage-demo")
+                    Button("Other connection: Manual HTTPS", action: onOpenManual)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("usage-open-manual")
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
         }
-        .onAppear { sync(source, session: phone.session) }
-        .onDisappear { if source == .paired { sync(.paired, session: nil) } }
-        .onValueChange(of: source) { sync($0, session: phone.session) }
-        .onReceive(phone.$session) { session in
-            if source == .paired { sync(.paired, session: session) }
+        .scrollDismissesKeyboard(.interactively)
+        .accessibilityIdentifier("usage-root")
+        #if canImport(MagpieShared)
+        .onAppear { sync(phone.session) }
+        .onValueChange(of: visible) { _ in sync(phone.session) }
+        .onValueChange(of: workspace.showsManual) { _ in sync(phone.session) }
+        .onReceive(phone.$session) { sync($0) }
+        #endif
+    }
+
+    private var boundSession: PhoneRelay? {
+        guard let session = phone.session, workspace.source == .paired,
+              workspace.pairedIdentity == ObjectIdentifier(session) else { return nil }
+        return session
+    }
+
+    private var header: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center) { title; Spacer(minLength: 8); controls }
+            VStack(alignment: .leading, spacing: 4) { title; controls }
+        }
+    }
+
+    private var title: some View {
+        Text("Usage")
+            .font(.largeTitle.weight(.bold))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        if boundSession != nil {
+            HStack(spacing: 4) {
+                UsageRangePicker(range: Binding(get: { workspace.range }, set: { workspace.select($0) }))
+                Button(action: workspace.refresh) {
+                    Label("Refresh", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.muted)
+                .accessibilityIdentifier("usage-refresh")
+            }
         }
     }
 
     @ViewBuilder
     private var pairedConnection: some View {
+        if phone.isScripted {
+            MagpieMessage(title: String(localized: "Sample mode does not connect to a Mac"),
+                          message: String(localized: "This run shows scripted Codex sessions only. Pairing, usage and Manual HTTPS are off, and nothing is read from or sent to your Mac."),
+                          icon: "testtube.2")
+                .accessibilityIdentifier("usage-fixture")
+        } else {
+            pairedStatus
+        }
+    }
+
+    @ViewBuilder
+    private var pairedStatus: some View {
         switch phone.status {
-        case .unpaired, .authorizationExpired:
-            let expired = phone.status == .authorizationExpired
-            MagpieMessage(
-                title: expired ? UsageIssue.deviceNotAuthorized.title : String(localized: "Paired Mac"),
-                message: expired ? UsageIssue.deviceNotAuthorized.message : String(localized: "Pair this phone with your Mac to view usage."),
-                icon: "link"
-            )
-            Button("Open Connect Phone", action: onOpenPhone)
-                .buttonStyle(.borderedProminent)
-                .frame(minHeight: 44)
-                .accessibilityIdentifier("usage-open-pairing")
-        case .connecting:
+        case .restoring:
+            ProgressView("Restoring connection…")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .accessibilityIdentifier("usage-restoring")
+        case .unpaired:
+            MagpieMessage(title: String(localized: "Connect a Mac"),
+                          message: String(localized: "Pair this phone with your Mac to view usage."), icon: "link")
+            Button(action: onOpenPhone) {
+                Text("Open Connect Phone").foregroundStyle(theme.background)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .accessibilityIdentifier("usage-open-pairing")
+        case .authorizationExpired:
+            MagpieMessage(title: String(localized: "Pair again"),
+                          message: String(localized: "This Mac no longer authorizes this device. Scan a new pairing code to continue."),
+                          icon: "lock")
+            Button(action: onOpenPhone) {
+                Text("Scan Again").foregroundStyle(theme.background)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .accessibilityIdentifier("usage-open-pairing")
+        case .connecting, .connected:
             ProgressView("Connecting to Mac…")
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
-        case .disconnected, .connected:
+        case .disconnected:
             MagpieMessage(title: String(localized: "Paired Mac"),
                           message: String(localized: "The paired Mac is offline."), icon: "wifi.slash")
             Button("Reconnect", action: phone.reconnect)
@@ -100,9 +138,15 @@ private struct PairedUsageContent: View {
         }
     }
 
-    private func sync(_ source: UsageSource, session: PhoneRelay?) {
-        guard source == .paired else {
-            workspace.activateManual()
+    #if canImport(MagpieShared)
+    /// Binds the current connection while Usage shows. A hidden root only drops data from
+    /// an older connection, so switching roots or reconnecting never reads usage unasked.
+    private func sync(_ session: PhoneRelay?) {
+        guard !workspace.showsManual else { return }
+        guard visible else {
+            if workspace.source != .paired || workspace.pairedIdentity != session.map(ObjectIdentifier.init) {
+                workspace.bindPaired(identity: nil, isCurrent: { false }, makeSession: { nil })
+            }
             return
         }
         workspace.bindPaired(identity: session.map(ObjectIdentifier.init), isCurrent: { [weak phone] in
@@ -119,16 +163,45 @@ private struct PairedUsageContent: View {
             return SharedUsageSession(source: query, range: workspace.range, section: workspace.section)
         })
     }
+    #endif
 }
 #endif
-#endif
+
+/// Manual HTTPS usage, opened from Manage or the Usage root. Only the saved gateway is read.
+struct ManualUsagePage: View {
+    @Environment(\.magpieTheme) private var theme
+    @ObservedObject var workspace: UsageWorkspace
+
+    var body: some View {
+        ScrollView {
+            UsagePage(workspace: workspace)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(theme.background.ignoresSafeArea())
+        .navigationTitle(MagpiePage.manualUsage.title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .onAppear { workspace.openManual() }
+        .onDisappear { workspace.closeManual() }
+    }
+}
 
 struct UsagePage: View {
     @Environment(\.magpieTheme) private var theme
     @Environment(\.locale) private var locale
 
     @ObservedObject var workspace: UsageWorkspace
+    /// Set when the rows come from the paired Mac. Its root shows the range menu itself.
     var pairedHostName: String? = nil
+    #if os(iOS)
+    var phone: PhoneWorkspace? = nil
+    #endif
     @State private var showsConnection = false
     @State private var showsDemo = false
     @State private var selected: UsageRequestRow?
@@ -142,15 +215,20 @@ struct UsagePage: View {
                     Label("Back to LAN Usage", systemImage: "chevron.left")
                 }
                 .frame(minHeight: 44)
+                Text("Sample data for a walkthrough. Nothing here comes from your Mac.")
+                    .font(.footnote)
+                    .foregroundStyle(theme.muted)
                 UsageDemoPage()
-            } else if let pairedHostName {
-                MagpieCard {
-                    MagpieRow(title: String(localized: "Paired Mac"), detail: pairedHostName, icon: "desktopcomputer")
-                }
-                usageContent
+            } else if pairedHostName != nil {
+                sections
+                readAt
+                results
             } else if let origin = workspace.origin {
                 connectionHeader(origin)
-                usageContent
+                sections
+                filters
+                readAt
+                results
             } else {
                 disconnected
             }
@@ -171,8 +249,7 @@ struct UsagePage: View {
     }
 
     @ViewBuilder
-    private var usageContent: some View {
-        filters
+    private var results: some View {
         switch workspace.section {
         case .overview: overview
         case .requests: requests
@@ -214,7 +291,7 @@ struct UsagePage: View {
             Button {
                 showsConnection = true
             } label: {
-                MagpieRow(title: workspace.isFixture ? String(localized: "Test Data") : String(localized: "Magpie Host"),
+                MagpieRow(title: workspace.isFixture ? String(localized: "Test Data") : String(localized: "Gateway address"),
                           detail: origin.address, icon: "server.rack", showsChevron: true)
                     .padding(.trailing, 4)
             }
@@ -223,26 +300,51 @@ struct UsagePage: View {
         }
     }
 
-    private var filters: some View {
-        VStack(spacing: 0) {
-            MagpieSegments(title: String(localized: "Usage Sections"), options: UsageSection.allCases, selection: Binding(
-                get: { workspace.section }, set: { workspace.select($0) }
-            ), label: \.title)
+    private var sections: some View {
+        MagpieSegments(title: String(localized: "Usage Sections"), options: UsageSection.allCases, selection: Binding(
+            get: { workspace.section }, set: { workspace.select($0) }
+        ), label: \.title)
+    }
 
-            HStack {
-                UsageRangePicker(range: Binding(get: { workspace.range }, set: { workspace.select($0) }))
-                Spacer()
-                Button(action: workspace.refresh) {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                        .labelStyle(.iconOnly)
-                }
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .buttonStyle(.plain)
-                .foregroundStyle(theme.muted)
-                .accessibilityIdentifier("usage-refresh")
+    private var filters: some View {
+        HStack {
+            UsageRangePicker(range: Binding(get: { workspace.range }, set: { workspace.select($0) }))
+            Spacer()
+            Button(action: workspace.refresh) {
+                Label("Refresh", systemImage: "arrow.clockwise")
+                    .labelStyle(.iconOnly)
             }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .foregroundStyle(theme.muted)
+            .accessibilityIdentifier("usage-refresh")
         }
+    }
+
+    /// When the visible tab last read successfully. A first read shows only its loading state.
+    @ViewBuilder
+    private var readAt: some View {
+        let snapshot = workspace.snapshot
+        let (date, failed): (Date?, Bool) = switch workspace.section {
+        case .overview: (snapshot.overviewReadAt, snapshot.overview.failed)
+        case .requests: (snapshot.requestsReadAt, snapshot.requests.failed)
+        }
+        if let date {
+            let time = Self.readTime(date, locale: locale)
+            Label(failed ? String(localized: "Last successful read before this error: \(time)")
+                         : String(localized: "Last successful read: \(time)"), systemImage: "clock")
+                .font(.footnote)
+                .foregroundStyle(theme.muted)
+                .accessibilityIdentifier("usage-read-at")
+        }
+    }
+
+    static func readTime(_ date: Date, now: Date = .now, locale: Locale = .current, calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return String(localized: "today \(date.formatted(.dateTime.hour().minute().locale(locale)))")
+        }
+        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(locale))
     }
 
     @ViewBuilder
@@ -253,7 +355,7 @@ struct UsagePage: View {
         case let .loaded(summary):
             overviewCard(summary)
         case .empty:
-            MagpieMessage(title: String(localized: "No usage"), message: String(localized: "The host has no usage in this time range."), icon: "chart.bar")
+            MagpieMessage(title: String(localized: "No usage"), message: String(localized: "No calls in this time range."), icon: "chart.bar")
         case let .failed(issue):
             issueCard(issue, retry: workspace.refresh)
         }
@@ -277,7 +379,7 @@ struct UsagePage: View {
                         } label: {
                             let agent = row.agent ?? String(localized: "Agent unavailable")
                             MagpieRow(title: row.model ?? String(localized: "Model unavailable"),
-                                      detail: "\(agent) · \(formattedDate(row)) · \(status(row))",
+                                      detail: "\(formattedDate(row)) · \(agent) · \(outcome(row) ?? String(localized: "Status unavailable"))",
                                       icon: "doc.text", showsChevron: true)
                         }
                         .buttonStyle(.plain)
@@ -298,45 +400,105 @@ struct UsagePage: View {
                 EmptyView()
             }
         case .empty:
-            MagpieMessage(title: String(localized: "No requests"), message: String(localized: "There are no visible requests in this time range."), icon: "doc.text")
+            MagpieMessage(title: String(localized: "No requests"), message: String(localized: "No requests in this time range."), icon: "doc.text")
         case let .failed(issue):
             issueCard(issue, retry: workspace.refresh)
         }
     }
 
     private func overviewCard(_ summary: UsageSummary) -> some View {
-        let tokens = Decimal(summary.input) + Decimal(summary.output)
-        let input = summary.input.formatted(.number.locale(locale))
-        let output = summary.output.formatted(.number.locale(locale))
-        return MagpieCard {
-            MagpieRow(title: String(localized: "\(summary.calls) calls"),
-                      detail: String(localized: "\(summary.errors) errors"), icon: "chart.bar")
-            MagpieDivider()
-            MagpieRow(title: String(localized: "Tokens: \(tokens.formatted(.number.locale(locale)))"),
-                      detail: String(localized: "Input \(input) · Output \(output)"), icon: "number")
-            MagpieDivider()
-            MagpieRow(title: String(localized: "Cost \(money(summary.knownCost))"),
-                      detail: summary.unpriced > 0
-                          ? String(localized: "\(summary.unpriced) unpriced requests")
-                          : String(localized: "In US dollars"),
-                      icon: "dollarsign.circle")
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Number of calls", systemImage: "chart.bar")
+                    .font(.subheadline.weight(.semibold))
+                Text(summary.calls.formatted(.number.locale(locale)))
+                    .font(.largeTitle.weight(.bold).monospacedDigit())
+            }
+            .foregroundStyle(theme.ink)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityElement(children: .combine)
+
+            MagpieCard {
+                metric(String(localized: "Input Tokens"), summary.input.formatted(.number.locale(locale)))
+                MagpieDivider()
+                metric(String(localized: "Output Tokens"), summary.output.formatted(.number.locale(locale)))
+                MagpieDivider()
+                metric(String(localized: "Errors"), summary.errors.formatted(.number.locale(locale)))
+                MagpieDivider()
+                metric(String(localized: "Cost"), money(summary.knownCost),
+                       detail: summary.unpriced > 0 ? String(localized: "\(summary.unpriced) unpriced requests") : nil)
+            }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("usage-summary")
+    }
+
+    private func metric(_ title: String, _ value: String, detail: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(title).font(.subheadline)
+                    Spacer(minLength: 8)
+                    Text(value).font(.headline.monospacedDigit())
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline)
+                    Text(value).font(.headline.monospacedDigit())
+                }
+            }
+            if let detail {
+                Text(detail).font(.footnote).foregroundStyle(theme.muted)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
     }
 
     private func requestDetail(_ row: UsageRequestRow) -> some View {
         MagpieDetail(title: String(localized: "Request Details")) {
+            // Which source and range this row came from. Closing returns to the same rows.
             MagpieCard {
-                MagpieRow(title: row.model ?? String(localized: "Model unavailable"),
-                          detail: row.agent ?? String(localized: "Agent unavailable"), icon: "doc.text")
+                #if os(iOS)
+                if let phone, let pairedHostName {
+                    UsageDetailHost(phone: phone, fallbackName: pairedHostName, range: workspace.range)
+                } else {
+                    sourceRow
+                }
+                #else
+                sourceRow
+                #endif
+            }
+            MagpieCard {
+                field(String(localized: "Time"), row.timestamp.map { _ in formattedDate(row) }, icon: "clock")
                 MagpieDivider()
-                MagpieRow(title: String(localized: "Time"), detail: formattedDate(row), icon: "clock")
+                field("Agent", row.agent, icon: "terminal")
                 MagpieDivider()
-                MagpieRow(title: String(localized: "Status"), detail: status(row), icon: "info.circle")
+                field(String(localized: "Model"), row.model, icon: "cpu")
                 MagpieDivider()
-                MagpieRow(title: String(localized: "Cost"), detail: money(row.knownCost), icon: "dollarsign.circle")
+                field(String(localized: "Result"), outcome(row), icon: "info.circle")
+                MagpieDivider()
+                field(String(localized: "Duration"), row.durationMillis.map { String(localized: "\($0) ms") }, icon: "timer")
+                MagpieDivider()
+                field(String(localized: "Input Tokens"), row.input.map { $0.formatted(.number.locale(locale)) }, icon: "arrow.down")
+                MagpieDivider()
+                field(String(localized: "Output Tokens"), row.output.map { $0.formatted(.number.locale(locale)) }, icon: "arrow.up")
+                MagpieDivider()
+                field(String(localized: "Cost"), row.knownCost.map(currency), icon: "dollarsign.circle")
             }
         }
+    }
+
+    private var sourceRow: some View {
+        MagpieRow(title: workspace.origin?.address ?? String(localized: "Manual HTTPS"),
+                  detail: workspace.range.title, icon: "server.rack")
+    }
+
+    private func field(_ title: String, _ value: String?, icon: String) -> some View {
+        MagpieRow(title: title, detail: value ?? String(localized: "Not provided"), icon: icon)
     }
 
     private func loading(_ title: String) -> some View {
@@ -375,13 +537,20 @@ struct UsagePage: View {
             ?? String(localized: "Time unavailable")
     }
 
-    private func status(_ row: UsageRequestRow) -> String {
-        guard let value = row.httpStatus, (100...599).contains(value) else { return String(localized: "Status unavailable") }
-        return "HTTP \(value)"
+    /// What became of the request: canceled, failed with its status, or its status. Nil when unknown.
+    private func outcome(_ row: UsageRequestRow) -> String? {
+        if row.canceled { return String(localized: "Canceled") }
+        let status = row.httpStatus.flatMap { (100...599).contains($0) ? "HTTP \($0)" : nil }
+        if row.failed { return status.map { String(localized: "Failed · \($0)") } ?? String(localized: "Failed") }
+        return status
     }
 
     private func money(_ amount: Decimal?) -> String {
         guard let amount else { return String(localized: "Unknown") }
+        return currency(amount)
+    }
+
+    private func currency(_ amount: Decimal) -> String {
         let format = Decimal.FormatStyle.Currency(code: "USD", locale: locale)
             .precision(.fractionLength(2...8))
         let minimum = Decimal(sign: .plus, exponent: -8, significand: 1)
@@ -389,6 +558,34 @@ struct UsagePage: View {
         return amount.formatted(format)
     }
 }
+
+private extension UsageLoad {
+    var failed: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+}
+
+#if os(iOS)
+/// The paired Mac and range of a request detail, with the host button to Connect Phone.
+private struct UsageDetailHost: View {
+    @ObservedObject var phone: PhoneWorkspace
+    let fallbackName: String
+    let range: UsageRange
+    @State private var showsPhone = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            MagpieRow(title: phone.host?.displayName ?? fallbackName, detail: range.title, icon: "desktopcomputer")
+            HostButton(chip: HostChip(phone), compact: true) { showsPhone = true }
+                .padding(.trailing, 8)
+        }
+        .sheet(isPresented: $showsPhone) {
+            PhoneConnectionSheet(phone: phone)
+        }
+    }
+}
+#endif
 
 struct UsageRangePicker: View {
     @Environment(\.magpieTheme) private var theme

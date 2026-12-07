@@ -19,6 +19,8 @@ struct magpie_iosApp: App {
 
     private static func makeUsageWorkspace() -> UsageWorkspace {
         #if DEBUG
+        // A scripted Codex run reads no usage at all.
+        if ProcessInfo.processInfo.environment["MAGPIE_CODEX_FIXTURE"] == "1" { return UsageWorkspace() }
         if let name = ProcessInfo.processInfo.environment["MAGPIE_USAGE_FIXTURE"] {
             if name == "unavailable" { return UsageWorkspace() }
             if let scenario = UsageFixtureScenario(rawValue: name) {

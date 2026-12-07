@@ -1,17 +1,36 @@
 #if os(iOS) && canImport(MagpieShared)
-import CryptoKit
 import Foundation
 @preconcurrency import MagpieShared
 
-/// Each authenticated host has its own slot. The record itself uses the KMP format.
+/// Each Mac and device identity has its own slot. The record itself uses the KMP format.
+///
+/// Before slots were per device, a record was named by the Mac alone. Such a record can't be
+/// matched to the device the Mac looks it up by, so it stays on disk and makes `load` fail.
+/// The shared controller then blocks sending until the person checks the Mac and removes it.
+/// It is never moved to whichever device or Mac connects next.
 final class CodexPendingFileStore: NSObject, CodexPendingStore {
+    enum StoreError: Error {
+        /// A record from before per-device slots exists for this Mac.
+        case unattributed
+    }
+
     private let directory: URL
     private let file: URL
+    private let legacyFile: URL
 
-    init(hostIdentity: String, directory: URL = URL.applicationSupportDirectory.appendingPathComponent("CodexPending", isDirectory: true)) {
+    convenience init(owner: PhoneOwner, directory: URL = CodexPendingFileStore.defaultDirectory) {
+        self.init(hostIdentity: owner.hostIdentity, deviceKey: owner.deviceKey, directory: directory)
+    }
+
+    init(hostIdentity: String, deviceKey: String, directory: URL = CodexPendingFileStore.defaultDirectory) {
+        let owner = PhoneOwner(hostIdentity: hostIdentity, deviceKey: deviceKey)
         self.directory = directory
-        let digest = SHA256.hash(data: Data(hostIdentity.utf8)).map { String(format: "%02x", $0) }.joined()
-        file = directory.appendingPathComponent(digest, isDirectory: false)
+        file = directory.appendingPathComponent(owner.storageKey, isDirectory: false)
+        legacyFile = directory.appendingPathComponent(owner.hostKey, isDirectory: false)
+    }
+
+    static var defaultDirectory: URL {
+        URL.applicationSupportDirectory.appendingPathComponent("CodexPending", isDirectory: true)
     }
 
     nonisolated func load(completionHandler: @escaping (CodexPendingSend?, (any Error)?) -> Void) {
@@ -41,6 +60,7 @@ final class CodexPendingFileStore: NSObject, CodexPendingStore {
     }
 
     func readRecord() throws -> CodexPendingSend? {
+        if FileManager.default.fileExists(atPath: legacyFile.path) { throw StoreError.unattributed }
         do {
             let encoded = try String(contentsOf: file, encoding: .utf8)
             guard let pending = CodexProtocolKt.decodeCodexPendingSend(stored: encoded) else {
@@ -61,9 +81,14 @@ final class CodexPendingFileStore: NSObject, CodexPendingStore {
         try Data(pending.encode().utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
+    /// Removes this owner's record and any unattributed one for the same Mac. While an
+    /// unattributed record exists nothing can be sent or settled, so only the person's
+    /// explicit removal reaches this with one present.
     func removeRecord() throws {
-        do { try FileManager.default.removeItem(at: file) }
-        catch let error as CocoaError where error.code == .fileNoSuchFile {}
+        for url in [file, legacyFile] {
+            do { try FileManager.default.removeItem(at: url) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile {}
+        }
     }
 }
 #endif
