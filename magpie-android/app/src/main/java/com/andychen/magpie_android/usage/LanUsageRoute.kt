@@ -40,18 +40,65 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andychen.magpie.shared.usage.UsageOrigin
 import com.andychen.magpie_android.R
-import com.andychen.magpie_android.ui.UsageScreen
+import com.andychen.magpie_android.ui.HostChip
 import java.security.cert.X509Certificate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * The Usage root page: always the paired Mac. [active] is false while Manual
+ * HTTPS or sample usage is open above it, so the two sources never share a
+ * query. Opening Connect Phone above it keeps the binding and the selection.
+ */
 @Composable
-internal fun LanUsageRoute(viewModel: LanUsageViewModel, onOpenPhone: () -> Unit) {
+internal fun PairedUsageRoute(
+    viewModel: LanUsageViewModel,
+    active: Boolean,
+    covered: Boolean,
+    host: HostChip,
+    onOpenPhone: () -> Unit,
+    onOpenManual: () -> Unit,
+    onOpenDemo: () -> Unit
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    DisposableEffect(viewModel, active) {
+        if (active) {
+            viewModel.bindSource(UsageConnectionMode.Paired)
+            viewModel.setVisible(true)
+        }
+        onDispose { viewModel.setVisible(false) }
+    }
+    if (state.mode != UsageConnectionMode.Paired) return
+    LanUsagePage(
+        state = state,
+        onPeriod = viewModel::selectPeriod,
+        onTab = viewModel::openTab,
+        onRefresh = viewModel::refresh,
+        onRetry = viewModel::retry,
+        onMore = viewModel::loadMore,
+        onEdit = {},
+        onDisconnect = {},
+        onDemo = onOpenDemo,
+        onPermissionSettings = {},
+        onOpenPhone = onOpenPhone,
+        onReconnect = viewModel::reconnect,
+        onOpenManual = onOpenManual,
+        host = host,
+        suspended = covered
+    )
+}
+
+/**
+ * Manual HTTPS: usage of a gateway address and key entered on this phone. It
+ * never becomes the Codex host, never uses the pairing keys and never writes
+ * the paired Mac's choices.
+ */
+@Composable
+internal fun ManualUsageRoute(viewModel: LanUsageViewModel, onOpenDemo: () -> Unit) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var demo by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var confirmingDisconnect by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -59,47 +106,34 @@ internal fun LanUsageRoute(viewModel: LanUsageViewModel, onOpenPhone: () -> Unit
     }
 
     fun requestPermissionOrRetry() {
-        if (state.mode == UsageConnectionMode.Paired || hasLocalNetworkPermission(context)) viewModel.retry()
+        if (hasLocalNetworkPermission(context)) viewModel.retry()
         else permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
     }
 
-    DisposableEffect(viewModel, demo) {
-        viewModel.setVisible(!demo)
+    DisposableEffect(viewModel) {
+        viewModel.bindSource(UsageConnectionMode.Manual)
+        viewModel.setVisible(true)
         onDispose { viewModel.setVisible(false) }
     }
+    if (state.mode != UsageConnectionMode.Manual) return
 
-    if (demo) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.demo_data), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = { demo = false }) { Text(stringResource(R.string.usage_live)) }
-            }
-            UsageScreen()
-        }
-    } else {
-        LanUsagePage(
-            state = state,
-            onPeriod = viewModel::selectPeriod,
-            onTab = viewModel::openTab,
-            onRefresh = viewModel::refresh,
-            onRetry = ::requestPermissionOrRetry,
-            onMore = viewModel::loadMore,
-            onEdit = { editing = true },
-            onDisconnect = { confirmingDisconnect = true },
-            onDemo = { demo = true },
-            onSelectMode = viewModel::selectMode,
-            onOpenPhone = onOpenPhone,
-            onReconnect = viewModel::reconnect,
-            onPermissionSettings = {
-                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-            }
-        )
-    }
+    LanUsagePage(
+        state = state,
+        onPeriod = viewModel::selectPeriod,
+        onTab = viewModel::openTab,
+        onRefresh = viewModel::refresh,
+        onRetry = ::requestPermissionOrRetry,
+        onMore = viewModel::loadMore,
+        onEdit = { editing = true },
+        onDisconnect = { confirmingDisconnect = true },
+        onDemo = onOpenDemo,
+        onPermissionSettings = {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        },
+        showTitle = false
+    )
 
-    if (editing && state.mode == UsageConnectionMode.Manual) {
+    if (editing) {
         ConnectionDialog(
             initialOrigin = state.manualOrigin,
             hasSavedCertificate = state.hasCustomCertificate,
@@ -114,7 +148,7 @@ internal fun LanUsageRoute(viewModel: LanUsageViewModel, onOpenPhone: () -> Unit
         )
     }
 
-    if (confirmingDisconnect && state.mode == UsageConnectionMode.Manual) {
+    if (confirmingDisconnect) {
         AlertDialog(
             onDismissRequest = { confirmingDisconnect = false },
             title = { Text(stringResource(R.string.usage_disconnect)) },

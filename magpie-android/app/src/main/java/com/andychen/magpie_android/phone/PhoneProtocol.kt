@@ -22,6 +22,13 @@ internal class PhoneOffer private constructor(
     val macPublicKey: ByteArray,
     val relayUrl: HttpUrl,
 ) {
+    /**
+     * The trusted Mac: its relay server ID together with its public key. A new
+     * key under the same server ID is a different Mac. Display names and relay
+     * addresses may change without changing this.
+     */
+    val hostKey: String = sha256Hex("$serverId\n${standardBase64(macPublicKey)}")
+
     companion object {
         fun parse(json: JsonObject): PhoneOffer {
             require(json.number("v") == 2 && json.string("minimumSecurityMode") == "protected")

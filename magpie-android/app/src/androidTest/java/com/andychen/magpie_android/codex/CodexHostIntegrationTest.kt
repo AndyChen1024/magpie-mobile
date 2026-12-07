@@ -71,8 +71,8 @@ class CodexHostIntegrationTest {
                     onDispose { binding.cancel() }
                 }
                 MagpieTheme(ThemeMode.Light) {
-                    MagpieApp(ThemeMode.Light, onThemeChange = {}, sessionsShowDemo = false, startOnSessions = true,
-                        sessionsContent = { CodexSessionsPage(state, actions, fixture = false, onOpenPhone = {}) }) {}
+                    MagpieApp(ThemeMode.Light, onThemeChange = {}, sessionsDetailOpen = state.history.threadId != null,
+                        sessionsContent = { CodexSessionsPage(state, actions, fixture = false, onOpenPhone = {}) })
                 }
             }
             compose.waitUntil(60_000) { controller.state.sessions.sessions.any { it.id == field("threadId") } }

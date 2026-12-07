@@ -1,14 +1,24 @@
 package com.andychen.magpie_android.usage
 
+import android.app.Application
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -19,6 +29,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.andychen.magpie.shared.usage.UsageController
@@ -26,11 +44,20 @@ import com.andychen.magpie.shared.usage.UsageCredentials
 import com.andychen.magpie.shared.usage.UsageHttpRequest
 import com.andychen.magpie.shared.usage.UsageHttpResponse
 import com.andychen.magpie.shared.usage.UsageOrigin
+import com.andychen.magpie.shared.usage.UsagePeriod
+import com.andychen.magpie.shared.usage.UsageTab
 import com.andychen.magpie.shared.usage.UsageTransport
 import com.andychen.magpie_android.R
+import com.andychen.magpie_android.phone.PhoneConnectionViewModel
+import com.andychen.magpie_android.ui.Destination
+import com.andychen.magpie_android.ui.HostChip
 import com.andychen.magpie_android.ui.MagpieApp
+import com.andychen.magpie_android.ui.RootPage
+import com.andychen.magpie_android.ui.rememberWorkbenchNavigator
 import com.andychen.magpie_android.ui.ThemeMode
 import com.andychen.magpie_android.ui.theme.MagpieTheme
+import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +66,128 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LanUsageScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun usageRootStaysOnThePairedMacAndManualHttpsIsItsOwnPage() = withNavigationUsage(connected = true) { viewModel, _, calls ->
+        // An upgrade kept "Manual" as the last source. The root page still shows the paired Mac and queries nothing.
+        compose.onNodeWithTag("nav_usage").performClick()
+        compose.onNodeWithTag("usage_paired_state").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(UsageConnectionMode.Paired, viewModel.state.value.mode)
+            assertEquals(emptyList<UsageTab>(), calls)
+        }
+
+        // Manual HTTPS opens from the paired page as its own page, with its saved gateway.
+        compose.onNodeWithTag("lan_usage_list").performScrollToNode(hasTestTag("usage_open_manual"))
+        compose.onNodeWithTag("usage_open_manual").performClick()
+        compose.onNodeWithTag("page_ManualUsage").assertIsDisplayed()
+        waitFor(label(R.string.usage_total_tokens))
+        openRequests()
+        waitFor("fixture/served")
+        compose.runOnIdle { assertEquals(listOf(UsageTab.OVERVIEW, UsageTab.REQUESTS), calls) }
+
+        // Back returns to the paired page, bound once, without another gateway query.
+        compose.onNodeWithTag("page_back").performClick()
+        compose.onNodeWithTag("usage_paired_state").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(UsageConnectionMode.Paired, viewModel.state.value.mode)
+            assertEquals(listOf(UsageTab.OVERVIEW, UsageTab.REQUESTS), calls)
+        }
+
+        // Manage reaches the same page.
+        compose.onNodeWithTag("nav_manage").performClick()
+        compose.onNode(hasText(label(R.string.manual_usage_title)) and hasAnyAncestor(hasTestTag("nav_directory_menu")))
+            .performScrollTo().performClick()
+        compose.onNodeWithTag("page_ManualUsage").assertIsDisplayed()
+        waitFor("fixture/served")
+    }
+
+    @Test
+    fun manualHttpsKeepsItsOwnPeriodAndTabAndLeavesThePairedChoiceAlone() =
+        withNavigationUsage(connected = true) { viewModel, saved, calls ->
+            compose.onNodeWithTag("nav_usage").performClick()
+            compose.runOnIdle {
+                viewModel.selectPeriod(UsagePeriod.MONTH)
+                viewModel.openTab(UsageTab.REQUESTS)
+            }
+
+            // Manual HTTPS starts from its own default, today's overview.
+            compose.onNodeWithTag("lan_usage_list").performScrollToNode(hasTestTag("usage_open_manual"))
+            compose.onNodeWithTag("usage_open_manual").performClick()
+            waitFor(label(R.string.usage_total_tokens))
+            compose.runOnIdle {
+                assertEquals(UsagePeriod.TODAY, viewModel.state.value.usage.period)
+                assertEquals(UsageTab.OVERVIEW, viewModel.state.value.usage.tab)
+                assertEquals(listOf(UsageTab.OVERVIEW), calls)
+                viewModel.selectPeriod(UsagePeriod.WEEK)
+            }
+            waitFor(label(R.string.usage_total_tokens))
+            compose.runOnIdle { assertEquals(UsagePeriod.WEEK, viewModel.state.value.usage.period) }
+
+            // Back on the paired Mac: still the last 30 days of requests.
+            compose.onNodeWithTag("page_back").performClick()
+            compose.onNodeWithTag("usage_paired_state").assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(UsageConnectionMode.Paired, viewModel.state.value.mode)
+                assertEquals(UsagePeriod.MONTH, viewModel.state.value.selectedPeriod)
+                assertEquals(UsageTab.REQUESTS, viewModel.state.value.selectedTab)
+                assertEquals(UsagePeriod.MONTH.name, saved.get<String>("usagePeriod.Paired"))
+                assertEquals(UsageTab.REQUESTS.name, saved.get<String>("usageTab.Paired"))
+            }
+
+            // And Manual HTTPS comes back with its own week of overview.
+            compose.onNodeWithTag("lan_usage_list").performScrollToNode(hasTestTag("usage_open_manual"))
+            compose.onNodeWithTag("usage_open_manual").performClick()
+            waitFor(label(R.string.usage_total_tokens))
+            compose.runOnIdle {
+                assertEquals(UsagePeriod.WEEK, viewModel.state.value.usage.period)
+                assertEquals(UsageTab.OVERVIEW, viewModel.state.value.usage.tab)
+            }
+        }
+
+    @Test
+    fun sampleUsageOpensOnlyFromItsEntryAndReturnsToTheRealPage() = withNavigationUsage(connected = false) { viewModel, _, calls ->
+        compose.onNodeWithTag("nav_usage").performClick()
+        compose.onNodeWithTag("usage_paired_state").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.demo_data)).assertDoesNotExist()
+        compose.onNodeWithTag("usage_demo").performClick()
+        compose.onNodeWithTag("page_UsageDemo").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.demo_data)).assertIsDisplayed()
+        compose.onNodeWithTag("page_back").performClick()
+        compose.onNodeWithTag("usage_paired_state").assertIsDisplayed()
+        compose.onNodeWithTag("nav_usage").assertIsSelected()
+        compose.runOnIdle {
+            assertEquals(UsageConnectionMode.Paired, viewModel.state.value.mode)
+            assertEquals(emptyList<UsageTab>(), calls)
+        }
+    }
+
+    @Test
+    fun aRequestDetailReturnsToTheSameRowsWithoutAnotherQueryOrANewReadTime() {
+        var requests = 0
+        withUsage({ request ->
+            if ("/usage/requests?" in request.url) {
+                requests++
+                UsageHttpResponse(200, EXTENDED_REQUESTS)
+            } else UsageHttpResponse(200, EXTENDED_SUMMARY)
+        }) {
+            waitFor(label(R.string.usage_total_tokens))
+            compose.onNodeWithTag("usage_read_at").assertIsDisplayed()
+            openRequests()
+            waitFor(label(R.string.usage_rows_shown, 3, 3L))
+            val readAt = compose.onNodeWithTag("usage_read_at").fetchSemanticsNode().config
+                .getOrNull(SemanticsProperties.Text)?.joinToString()
+            compose.onNodeWithText("fixture/served").performClick()
+            showDetailText(label(R.string.usage_sent_model))
+            compose.onNodeWithText(label(R.string.close)).performClick()
+            compose.onNodeWithText("fixture/served").assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.usage_rows_shown, 3, 3L)).assertIsDisplayed()
+            compose.runOnIdle { assertEquals(1, requests) }
+            val after = compose.onNodeWithTag("usage_read_at").fetchSemanticsNode().config
+                .getOrNull(SemanticsProperties.Text)?.joinToString()
+            assertEquals(readAt, after)
+        }
+    }
 
     @Test
     fun restrictedOverviewStillOpensOwnRequestsAndRefreshReplacesRows() {
@@ -166,24 +315,84 @@ class LanUsageScreenTest {
                     onDispose { binding.cancel() }
                 }
                 MagpieTheme(ThemeMode.Light) {
-                    MagpieApp(ThemeMode.Light, onThemeChange = {}) {
-                        LanUsagePage(
-                            LanUsageState(state, working = false, mode = UsageConnectionMode.Manual),
-                            onPeriod = controller::selectPeriod,
-                            onTab = controller::openTab,
-                            onRefresh = controller::refresh,
-                            onRetry = controller::retry,
-                            onMore = controller::loadMore,
-                            onEdit = {}, onDisconnect = {}, onDemo = {}, onPermissionSettings = {}
+                    MagpieApp(
+                        ThemeMode.Light, onThemeChange = {}, navigator = rememberWorkbenchNavigator(RootPage.Usage),
+                        usageContent = { _, covered ->
+                            LanUsagePage(
+                                LanUsageState(state, working = false, mode = UsageConnectionMode.Manual),
+                                onPeriod = controller::selectPeriod,
+                                onTab = controller::openTab,
+                                onRefresh = controller::refresh,
+                                onRetry = controller::retry,
+                                onMore = controller::loadMore,
+                                onEdit = {}, onDisconnect = {}, onDemo = {}, onPermissionSettings = {},
+                                suspended = covered
+                            )
+                        }
+                    )
+                }
+            }
+            verify()
+        } finally {
+            controller.close()
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun withNavigationUsage(
+        connected: Boolean,
+        verify: (LanUsageViewModel, SavedStateHandle, List<UsageTab>) -> Unit
+    ) {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val origin = checkNotNull(UsageOrigin.parse("https://fixture.local"))
+        val store = UsageConnectionStore(app, "magpie-usage-navigation-${UUID.randomUUID()}")
+        val saved = SavedStateHandle(mapOf("usageSource" to UsageConnectionMode.Manual.name))
+        val viewModels = ViewModelStore()
+        val calls = mutableListOf<UsageTab>()
+        val phone = ViewModelProvider.create(viewModels, viewModelFactory {
+            initializer { PhoneConnectionViewModel(loadProfile = { null }, saveProfile = {}) }
+        })[PhoneConnectionViewModel::class]
+        val viewModel = ViewModelProvider.create(viewModels, viewModelFactory {
+            initializer {
+                LanUsageViewModel(app, saved, store, object : UsageTransport {
+                    override suspend fun get(request: UsageHttpRequest): UsageHttpResponse {
+                        val requests = "/usage/requests?" in request.url
+                        calls += if (requests) UsageTab.REQUESTS else UsageTab.OVERVIEW
+                        return UsageHttpResponse(200, if (requests) EXTENDED_REQUESTS else EXTENDED_SUMMARY)
+                    }
+                })
+            }
+        })[LanUsageViewModel::class]
+        viewModel.bindPhone(phone)
+        try {
+            if (connected) runBlocking { store.save(origin, "demo-key") }
+            compose.setContent {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(390.dp, 844.dp))) {
+                    val navigator = rememberWorkbenchNavigator()
+                    MagpieTheme(ThemeMode.Light) {
+                        MagpieApp(
+                            ThemeMode.Light, onThemeChange = {}, navigator = navigator,
+                            phoneContent = { Text("Phone navigation fixture") },
+                            manualUsageContent = { ManualUsageRoute(viewModel, onOpenDemo = { navigator.open(Destination.UsageDemo) }) },
+                            usageContent = { actions, covered ->
+                                PairedUsageRoute(
+                                    viewModel,
+                                    active = Destination.ManualUsage !in navigator.stack && Destination.UsageDemo !in navigator.stack,
+                                    covered = covered,
+                                    host = HostChip(),
+                                    onOpenPhone = { actions.open(Destination.Phone) },
+                                    onOpenManual = { actions.open(Destination.ManualUsage) },
+                                    onOpenDemo = { actions.open(Destination.UsageDemo) }
+                                )
+                            }
                         )
                     }
                 }
             }
-            compose.onNodeWithTag("nav_more").performClick()
-            compose.onNodeWithText(label(R.string.usage)).performClick()
-            verify()
+            verify(viewModel, saved, calls)
         } finally {
-            controller.close()
+            compose.runOnIdle { viewModels.clear() }
+            runBlocking { store.clear() }
         }
     }
 

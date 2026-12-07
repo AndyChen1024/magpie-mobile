@@ -19,8 +19,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.andychen.magpie.shared.usage.UsagePeriod
 import com.andychen.magpie.shared.usage.UsageRow
 import com.andychen.magpie_android.R
+import com.andychen.magpie_android.ui.HostButton
+import com.andychen.magpie_android.ui.HostChip
 import com.andychen.magpie_android.ui.InfoDialog
 import com.andychen.magpie_android.ui.MagpieDivider
 import com.andychen.magpie_android.ui.MagpieIcons
@@ -77,8 +80,11 @@ internal fun UsageRequestItem(row: UsageRow, formats: UsageFormats, onClick: () 
     }
 }
 
+/** Which Mac and period a paired request belongs to, and the way to its connection. */
+internal class UsageDetailContext(val host: HostChip, val period: UsagePeriod, val onOpenPhone: () -> Unit)
+
 @Composable
-internal fun UsageRequestDetail(row: UsageRow, formats: UsageFormats, onDismiss: () -> Unit) {
+internal fun UsageRequestDetail(row: UsageRow, formats: UsageFormats, onDismiss: () -> Unit, context: UsageDetailContext? = null) {
     val unavailable = stringResource(R.string.usage_unavailable_value)
     val sent = row.model
     val served = row.servedModel
@@ -86,6 +92,14 @@ internal fun UsageRequestDetail(row: UsageRow, formats: UsageFormats, onDismiss:
     val outcome = requestOutcome(row)
     val http = row.httpStatus?.let { stringResource(R.string.usage_http_status, it) }
     InfoDialog(stringResource(R.string.request_detail), onDismiss = onDismiss) {
+        if (context != null) {
+            HostButton(context.host, context.onOpenPhone)
+            Text(
+                stringResource(context.period.label), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            MagpieDivider()
+        }
         UsageHeading(stringResource(R.string.usage_request_routing))
         UsageValue(R.string.request_time, formatRequestTime(row.timestamp, formats))
         UsageValue(R.string.agents, row.agent ?: unavailable)

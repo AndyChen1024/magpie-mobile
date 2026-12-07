@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -69,63 +70,77 @@ internal fun PhoneConnectionPage(model: PhoneConnectionViewModel) {
         PhoneProblem.DeviceLimit -> R.string.phone_device_limit
         null -> null
     }
+    val scan = {
+        val options = ScanOptions()
+            .setCaptureActivity(PhoneScanActivity::class.java)
+            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt(scanPrompt)
+            .setBeepEnabled(false)
+            .addExtra(DecodeHintType.TRY_HARDER.name, true)
+            .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false)
+        if (model.beginScan()) {
+            try {
+                scanner.launch(options)
+            } catch (_: ActivityNotFoundException) {
+                model.finishScan(null)
+            } catch (_: SecurityException) {
+                model.finishScan(null, cameraDenied = true)
+            }
+        }
+    }
+    val hostName by model.hostName.collectAsStateWithLifecycle()
     Card(Modifier.fillMaxWidth().semantics { testTagsAsResourceId = true }) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(status), Modifier.testTag("phone_status"), style = MaterialTheme.typography.titleMedium)
-            state.macName?.let {
+            (state.macName ?: hostName)?.let {
                 Text(it, Modifier.testTag("phone_mac_name"), style = MaterialTheme.typography.headlineSmall)
             }
             if (state.status == PhoneStatus.Unpaired && problem == null) {
                 Text(stringResource(R.string.phone_instructions))
             }
+            if (state.status == PhoneStatus.AuthorizationLost) {
+                Text(stringResource(R.string.host_revoked_message))
+            }
             problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
             if (state.status == PhoneStatus.Connecting || state.working) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            if (state.canScan) {
+            // A pairing that can still reconnect offers that first. A revoked one starts with a new code.
+            if (state.canRetry) {
                 Button(
-                    modifier = Modifier.testTag("phone_scan"),
-                    onClick = {
-                        val options = ScanOptions()
-                            .setCaptureActivity(PhoneScanActivity::class.java)
-                            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                            .setPrompt(scanPrompt)
-                            .setBeepEnabled(false)
-                            .addExtra(DecodeHintType.TRY_HARDER.name, true)
-                            .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false)
-                        if (model.beginScan()) {
-                            try {
-                                scanner.launch(options)
-                            } catch (_: ActivityNotFoundException) {
-                                model.finishScan(null)
-                            } catch (_: SecurityException) {
-                                model.finishScan(null, cameraDenied = true)
-                            }
-                        }
+                    onClick = model::readOrRetry,
+                    enabled = !state.scanning,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("phone_read")
+                ) { Text(stringResource(R.string.phone_retry)) }
+            }
+            if (state.canScan) {
+                val label = when (state.status) {
+                    PhoneStatus.AuthorizationLost, PhoneStatus.Disconnected -> R.string.phone_pair_again
+                    else -> R.string.phone_scan
+                }
+                if (state.canRetry) {
+                    OutlinedButton(onClick = scan, modifier = Modifier.heightIn(min = 48.dp).testTag("phone_scan")) {
+                        Text(stringResource(label))
                     }
-                ) {
-                    val label = when (state.status) {
-                        PhoneStatus.AuthorizationLost, PhoneStatus.Disconnected -> R.string.phone_pair_again
-                        else -> R.string.phone_scan
+                } else {
+                    Button(onClick = scan, modifier = Modifier.heightIn(min = 48.dp).testTag("phone_scan")) {
+                        Text(stringResource(label))
                     }
-                    Text(stringResource(label))
                 }
             }
             if (state.problem == PhoneProblem.CameraDenied) {
                 OutlinedButton(onClick = {
                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                }) {
+                }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(stringResource(R.string.phone_app_settings))
                 }
             }
-            if (state.status == PhoneStatus.Connected || state.canRetry) {
+            if (state.status == PhoneStatus.Connected && !state.canRetry) {
                 OutlinedButton(
                     onClick = model::readOrRetry,
-                    enabled = !state.scanning && (state.canRetry || !state.working),
-                    modifier = Modifier.testTag("phone_read")
-                ) {
-                    Text(stringResource(if (state.canRetry) R.string.phone_retry else R.string.phone_read_mac))
-                }
+                    enabled = !state.scanning && !state.working,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("phone_read")
+                ) { Text(stringResource(R.string.phone_read_mac)) }
             }
         }
     }

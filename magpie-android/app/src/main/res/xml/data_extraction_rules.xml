@@ -5,15 +5,14 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
+        <!-- Per-Mac session pointers and start pages stay on this device. -->
+        <exclude domain="sharedpref" path="workbench.xml"/>
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
         -->
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="workbench.xml"/>
     </device-transfer>
-    -->
 </data-extraction-rules>

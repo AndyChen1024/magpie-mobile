@@ -191,6 +191,18 @@ class PhoneConnectionViewModelTest {
             assertEquals(1, store.saveAttempts)
             assertEquals(pairRequest.string("publicKey"), store.saved.identity.publicKey)
             assertEquals(candidateMac.offer.relayUrl, store.saved.offer.relayUrl)
+
+            // Saved, authorized and verified: the choice is offered once, for the new Mac only.
+            val done = checkNotNull(model.completion.value)
+            assertEquals("New Mac", done.hostName)
+            assertEquals(PhoneOwner.of(candidate), done.owner)
+            assertNotEquals(PhoneOwner.of(oldProfile).hostKey, done.owner.hostKey)
+            assertEquals(done.owner, model.binding.value?.owner)
+            model.consumeCompletion(done.id)
+            assertNull(model.completion.value)
+            model.readOrRetry()
+            until { candidateMac.count("host.get") == 2 && !model.state.value.working }
+            assertNull(model.completion.value)
         }
     }
 
@@ -232,6 +244,10 @@ class PhoneConnectionViewModelTest {
 
         fun assertOldConnection() {
             assertEquals("Old Mac", model.state.value.macName)
+            // Reconnecting, a cancelled scan or a failed new code never offers the pairing choice.
+            assertNull(model.completion.value)
+            assertEquals(PhoneOwner.of(oldProfile), model.owner.value)
+            assertEquals(PhoneOwner.of(oldProfile), model.binding.value?.owner)
             assertEquals(oldProfile.identity.publicKey, oldMac.lastPublicKey("device.auth"))
             assertSame(oldProfile, store.saved)
         }

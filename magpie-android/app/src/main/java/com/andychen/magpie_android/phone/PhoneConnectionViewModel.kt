@@ -20,6 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,10 +104,38 @@ internal class PhoneConnectionViewModel(
 
     /** The connection this device is currently authorized on, for features that share it. */
     val session = mutableSession.asStateFlow()
+    private val mutableBinding = MutableStateFlow<PhoneBinding?>(null)
+
+    /** [session] together with the pairing it was authorized for. Codex keeps one owner per binding. */
+    val binding: StateFlow<PhoneBinding?> = mutableBinding.asStateFlow()
+    private val mutableOwner = MutableStateFlow<PhoneOwner?>(null)
+
+    /** The saved pairing's Mac and device identity, also while it is offline or needs pairing again. */
+    val owner: StateFlow<PhoneOwner?> = mutableOwner.asStateFlow()
+    private val mutableHostName = MutableStateFlow<String?>(null)
+
+    /** The last name the current Mac verified. Only a label while offline. */
+    val hostName: StateFlow<String?> = mutableHostName.asStateFlow()
+    private val mutableCompletion = MutableStateFlow<PairingCompletion?>(null)
+
+    /** A finished pairing the person has not answered yet. */
+    val completion: StateFlow<PairingCompletion?> = mutableCompletion.asStateFlow()
     private val refresh = Channel<Unit>(Channel.CONFLATED)
     private var connection: Job? = null
     private var profile: PhoneProfile? = null
+        set(value) {
+            field = value
+            val next = value?.let(PhoneOwner::of)
+            if (mutableOwner.value != next) {
+                if (mutableOwner.value?.hostKey != next?.hostKey) mutableHostName.value = null
+                mutableOwner.value = next
+            }
+        }
     private var lastReading: HostReading? = null
+
+    /** The device key of the pairing the person started, until it is answered or abandoned. */
+    private var pairingAttempt: String? = null
+    private var completions = 0L
 
     init {
         connection = viewModelScope.launch {
@@ -125,6 +154,7 @@ internal class PhoneConnectionViewModel(
     fun beginScan(): Boolean {
         val current = state.value
         if (!current.canScan) return false
+        pairingAttempt = null
         // Reserve the scan before opening the camera, even during an automatic retry.
         mutableState.value = current.copy(scanning = true, working = false)
         connection?.cancel()
@@ -147,6 +177,7 @@ internal class PhoneConnectionViewModel(
         connection = viewModelScope.launch {
             previous?.join()
             if (pairing == null) {
+                pairingAttempt = null
                 resumeSavedProfile(problem, current.status)
             } else {
                 val saved = profile
@@ -155,6 +186,7 @@ internal class PhoneConnectionViewModel(
                         it.offer.macPublicKey.contentEquals(pairing.offer.macPublicKey)
                 }
                 val candidate = PhoneProfile(pairing.offer, sameMac?.identity ?: PhoneIdentity.generate())
+                pairingAttempt = candidate.identity.deviceId
                 runPairing(candidate, pairing.ticket, replacing = saved != null, previousStatus = current.status)
             }
         }
@@ -163,9 +195,15 @@ internal class PhoneConnectionViewModel(
     /**
      * Another feature on this connection was told the device is no longer
      * authorized. A fresh read lets the Mac confirm it through the usual path.
+     * A reply from a replaced connection says nothing about the current one.
      */
-    fun confirmAuthorization() {
-        if (state.value.status == PhoneStatus.Connected) refresh.trySend(Unit)
+    fun confirmAuthorization(session: PhoneRelaySession) {
+        if (state.value.status == PhoneStatus.Connected && mutableSession.value === session) refresh.trySend(Unit)
+    }
+
+    /** The person answered or dismissed the pairing result. It is not offered again. */
+    fun consumeCompletion(id: Long) {
+        if (mutableCompletion.value?.id == id) mutableCompletion.value = null
     }
 
     fun readOrRetry() {
@@ -230,10 +268,13 @@ internal class PhoneConnectionViewModel(
             session?.close()
         }
         if (replacing) {
+            pairingAttempt = null
             resumeSavedProfile(problem, previousStatus)
         } else if (problem == PhoneProblem.RelayUnavailable) {
+            // The reply may be lost after the Mac enrolled the saved identity. Only that identity can finish it.
             resumeSavedProfile(problem, PhoneStatus.Disconnected)
         } else {
+            pairingAttempt = null
             show(PhoneStatus.Unpaired, problem)
         }
     }
@@ -286,8 +327,9 @@ internal class PhoneConnectionViewModel(
                     }
                     operation = "host.get"
                     try {
-                        readWhileConnected(session)
+                        readWhileConnected(session, PhoneOwner.of(saved))
                     } finally {
+                        mutableBinding.value = null
                         mutableSession.value = null
                     }
                 }
@@ -314,15 +356,22 @@ internal class PhoneConnectionViewModel(
         }
     }
 
-    private suspend fun readWhileConnected(session: PhoneRelaySession) {
+    private suspend fun readWhileConnected(session: PhoneRelaySession, owner: PhoneOwner) {
         while (true) {
             val reading = session.readHost()
             currentCoroutineContext().ensureActive()
             check(lastReading?.receipt != reading.receipt)
             lastReading = reading
             debugEvent("host.get id=${reading.requestId.take(8)} receipt=${reading.receipt.take(8)}")
+            mutableHostName.value = reading.displayName
             mutableState.value = PhoneConnectionState(PhoneStatus.Connected, reading.displayName)
             mutableSession.value = session
+            mutableBinding.value = PhoneBinding(session, owner)
+            if (pairingAttempt != null && pairingAttempt == owner.deviceKey) {
+                // Saved, authorized and verified by this session's first host.get: offer the choice once.
+                pairingAttempt = null
+                mutableCompletion.value = PairingCompletion(++completions, owner, reading.displayName)
+            }
             session.awaitRead(refresh)
         }
     }
@@ -333,6 +382,7 @@ internal class PhoneConnectionViewModel(
             return
         }
         debugEvent("$operation device_not_authorized")
+        pairingAttempt = null
         val revoked = withContext(NonCancellable) {
             recordPhoneRevocation(checkNotNull(profile)) { updated ->
                 profile = updated

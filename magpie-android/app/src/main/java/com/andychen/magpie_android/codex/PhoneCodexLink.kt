@@ -17,11 +17,12 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * Codex requests on the connection the phone pairing already authorized.
  * It follows that connection's reconnects and holds no identity of its own.
+ * [sessions] only carries connections authorized for this link's owner.
  */
 internal class PhoneCodexLink(
     private val sessions: StateFlow<PhoneRelaySession?>,
     private val scope: CoroutineScope,
-    private val onUnauthorized: () -> Unit,
+    private val onUnauthorized: (PhoneRelaySession) -> Unit,
 ) : CodexLink {
     override suspend fun request(type: String, fields: String): String? {
         val session = sessions.value ?: return null
@@ -38,7 +39,7 @@ internal class PhoneCodexLink(
             return null
         }
         val failure = (reply["error"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        if (failure == "device_not_authorized") onUnauthorized()
+        if (failure == "device_not_authorized") onUnauthorized(session)
         return reply.toString()
     }
 

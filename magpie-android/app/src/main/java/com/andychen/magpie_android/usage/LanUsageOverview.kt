@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -65,22 +66,19 @@ internal fun LazyListScope.usageOverview(value: UsageSummary, formats: UsageForm
 @Composable
 private fun SummaryPanel(value: UsageSummary, formats: UsageFormats) {
     MagpiePanel {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SummaryMetric(
-                    R.string.usage_total_tokens,
-                    formats.count(value.tokens),
-                    stringResource(R.string.io_tokens, formats.count(value.input), formats.count(value.output)),
-                    Modifier.weight(1.4f)
-                )
-                SummaryMetric(
-                    R.string.usage_call_count,
-                    formats.count(value.calls),
-                    stringResource(R.string.usage_error_count_value, formats.count(value.errors)),
-                    Modifier.weight(1f)
-                )
-            }
+        Column(Modifier.padding(14.dp).testTag("usage_summary"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Calls first, then tokens, errors and cost: the same order on both platforms.
+            SummaryMetric(
+                R.string.usage_call_count,
+                formats.count(value.calls),
+                stringResource(R.string.usage_error_count_value, formats.count(value.errors)),
+                Modifier.fillMaxWidth()
+            )
             MagpieDivider()
+            UsageValue(R.string.input_tokens, formats.count(value.input))
+            UsageValue(R.string.output_tokens, formats.count(value.output))
+            UsageValue(R.string.usage_total_tokens, formats.count(value.tokens))
+            UsageValue(R.string.usage_errors, formats.count(value.errors))
             val knownCost = if (value.costUsd == 0.0 && value.unpriced > 0) {
                 stringResource(R.string.usage_cost_unavailable)
             } else {
