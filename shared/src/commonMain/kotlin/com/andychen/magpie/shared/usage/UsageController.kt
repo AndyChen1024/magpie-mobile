@@ -12,6 +12,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.Clock
 
 class UsageObservation internal constructor(private val job: Job) {
     fun cancel() = job.cancel()
@@ -20,9 +21,10 @@ class UsageObservation internal constructor(private val job: Job) {
 class UsageController private constructor(
     private val httpsSource: ((UsageOrigin) -> UsageQuerySource)?,
     dispatcher: CoroutineDispatcher,
-    private val parserDispatcher: CoroutineDispatcher
+    private val parserDispatcher: CoroutineDispatcher,
+    private val nowMs: () -> Long
 ) {
-    constructor() : this(null, Dispatchers.Main.immediate, Dispatchers.Default)
+    constructor() : this(null, Dispatchers.Main.immediate, Dispatchers.Default, ::systemNowMs)
 
     constructor(transport: UsageTransport, credentials: UsageCredentials) :
         this(transport, credentials, Dispatchers.Main.immediate, Dispatchers.Default)
@@ -31,8 +33,9 @@ class UsageController private constructor(
         transport: UsageTransport,
         credentials: UsageCredentials,
         dispatcher: CoroutineDispatcher,
-        parserDispatcher: CoroutineDispatcher = dispatcher
-    ) : this({ HttpsUsageQuerySource(it, transport, credentials, parserDispatcher) }, dispatcher, parserDispatcher)
+        parserDispatcher: CoroutineDispatcher = dispatcher,
+        nowMs: () -> Long = ::systemNowMs
+    ) : this({ HttpsUsageQuerySource(it, transport, credentials, parserDispatcher) }, dispatcher, parserDispatcher, nowMs)
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val states = MutableStateFlow(UsageState())
@@ -145,7 +148,7 @@ class UsageController private constructor(
         val source = source ?: return
         val expected = revision
         summaryJob?.cancel()
-        states.value = query.copy(summary = SummaryState(phase = UsagePhase.LOADING))
+        states.value = query.copy(summary = SummaryState(phase = UsagePhase.LOADING, readAtMs = query.summary.readAtMs))
         summaryJob = scope.launch {
             val response = fetch { source.summary(query.period) }
             currentCoroutineContext().ensureActive()
@@ -154,11 +157,14 @@ class UsageController private constructor(
                 if (response.failure == null) parseSummary(response.body) else null
             }
             val summary = if (value == null) {
-                SummaryState(UsagePhase.ERROR, failure = response.failure ?: UsageFailure.INVALID_DATA)
+                SummaryState(
+                    UsagePhase.ERROR, failure = response.failure ?: UsageFailure.INVALID_DATA,
+                    readAtMs = state.summary.readAtMs
+                )
             } else {
                 val empty = value.calls == 0L && value.errors == 0L && value.tokens == 0L &&
                     value.costUsd == 0.0 && value.unpriced == 0L
-                SummaryState(if (empty) UsagePhase.EMPTY else UsagePhase.READY, value = value)
+                SummaryState(if (empty) UsagePhase.EMPTY else UsagePhase.READY, value = value, readAtMs = nowMs())
             }
             val requests = state.requests
             states.value = state.copy(
@@ -173,7 +179,7 @@ class UsageController private constructor(
     private fun loadFirstPage() {
         if (source == null) return
         requestsJob?.cancel()
-        states.value = state.copy(requests = RequestsState(phase = UsagePhase.LOADING))
+        states.value = state.copy(requests = RequestsState(phase = UsagePhase.LOADING, readAtMs = state.requests.readAtMs))
         loadRequests(offset = 0, append = false)
     }
 
@@ -200,14 +206,15 @@ class UsageController private constructor(
             val requests = if (page == null) {
                 val reason = response.failure ?: UsageFailure.INVALID_DATA
                 if (append) previous.copy(loadingMore = false, moreFailure = reason)
-                else RequestsState(UsagePhase.ERROR, failure = reason)
+                else RequestsState(UsagePhase.ERROR, failure = reason, readAtMs = previous.readAtMs)
             } else {
                 val rows = if (append) previous.rows + page.rows else page.rows
                 RequestsState(
                     phase = if (rows.isEmpty()) UsagePhase.EMPTY else UsagePhase.READY,
                     rows = rows,
                     total = page.total,
-                    nextOffset = page.nextOffset
+                    nextOffset = page.nextOffset,
+                    readAtMs = nowMs()
                 )
             }
             val summary = state.summary
@@ -228,3 +235,5 @@ class UsageController private constructor(
         UsageQueryResult("", UsageFailure.NETWORK)
     }
 }
+
+private fun systemNowMs(): Long = Clock.System.now().toEpochMilliseconds()

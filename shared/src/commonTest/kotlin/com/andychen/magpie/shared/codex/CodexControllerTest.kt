@@ -5,6 +5,7 @@ import com.andychen.magpie.shared.codex.CodexHarness.Companion.piece
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -127,7 +128,16 @@ class CodexControllerTest {
             mac.answer("codex.turn.get", """{"error":"unknown_operation"}""")
             mac.answer("codex.status", CodexHarness.READY)
             mac.answer("codex.sessions.list", """{"sessions":[]}""")
+            // The Mac's answer alone is not enough: the whole session is read first.
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, mac.send?.phase)
+            assertFalse(mac.state.canResendNow)
+            assertEquals("""{"threadId":"$THREAD_A"}""", mac.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[
+                ${piece("a9", "assistant", "newer")}],"nextCursor":"c1"}""").fields)
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, mac.send?.phase)
+            assertEquals("""{"threadId":"$THREAD_A","cursor":"c1"}""", mac.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[
+                ${piece("u0", "user", "older", extra = ""","op":"another-operation-id"""")}]}""").fields)
             assertEquals(CodexSendPhase.NOT_DELIVERED, mac.send?.phase)
+            assertTrue(mac.state.canResendNow)
             assertEquals(CodexSendPhase.NOT_DELIVERED, mac.stored?.phase)
 
             // Nothing is written until the person decides, however often the connection returns.
@@ -166,6 +176,7 @@ class CodexControllerTest {
             mac.link(false)
             mac.link(true)
             mac.answer("codex.turn.get", """{"error":"unknown_operation"}""")
+            mac.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[]}""")
             mac.controller.resend()
             runCurrent()
             mac.answer("codex.turn.send", """{"error":"thread_busy"}""")
@@ -179,6 +190,8 @@ class CodexControllerTest {
             mac.link(false)
             mac.link(true)
             mac.answer("codex.turn.get", """{"error":"unknown_operation"}""")
+            mac.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[]}""")
+            assertEquals(CodexSendPhase.NOT_DELIVERED, mac.send?.phase)
             mac.controller.discardSend()
             runCurrent()
             assertNull(mac.send)
@@ -573,8 +586,8 @@ class CodexControllerTest {
             assertNull(mac.state.sessions.nextCursor)
             mac.expectIdle()
 
-            // The Mac's limit applies to the draft in bytes.
-            mac.open()
+            // The Mac's limit applies to the draft in bytes. A is listed busy, so B is used.
+            mac.open(THREAD_B)
             mac.controller.updateDraft("十个字节以上的草稿")
             assertTrue(mac.state.draftTooLong)
             assertFalse(mac.state.canSend)
@@ -611,6 +624,486 @@ class CodexControllerTest {
             assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, mac.send?.phase)
             assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, mac.stored?.phase)
             assertEquals(1, mac.written("codex.turn.send"))
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun historyThatShowsTheFollowUpOverrulesAnUnknownOperationAndNothingIsResent() = runTest {
+        val mac = CodexHarness(this)
+        val shown = """{"threadId":"$THREAD_A","entries":[${piece("u1", "user", "hello", extra = ""","op":"$OP1"""")}]}"""
+        try {
+            mac.connect()
+            mac.open()
+            mac.type("hello")
+            mac.link(false)
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, mac.send?.phase)
+            mac.link(true)
+            // The history arrives before the Mac answers the delivery check.
+            mac.controller.closeSession()
+            mac.controller.openSession(THREAD_A)
+            runCurrent()
+            mac.answer("codex.session.read", shown)
+            assertTrue(mac.send?.inHistory == true)
+            assertTrue(mac.send?.delivered == true)
+            assertEquals(CodexPendingSend(OP1, THREAD_A, "hello", mac.now, CodexSendPhase.DELIVERY_UNKNOWN, delivered = true), mac.stored)
+
+            // Delivery is proven, the outcome is not. The follow-up stays open and is never resent.
+            mac.answer("codex.turn.get", """{"error":"unknown_operation"}""")
+            val send = assertNotNull(mac.send)
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, send.phase)
+            assertTrue(send.forgottenByMac)
+            assertFalse(send.canResend)
+            assertFalse(send.canEditAgain)
+            assertTrue(send.canDiscard)
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, mac.stored?.phase)
+            assertTrue(mac.stored?.delivered == true)
+            mac.answer("codex.session.read", shown)
+            assertEquals(1, mac.state.history.entries.count { it.operationId == OP1 })
+            assertTrue(mac.send?.forgottenByMac == true)
+
+            mac.controller.updateDraft("next question")
+            assertFalse(mac.state.canSend)
+            mac.controller.resend()
+            mac.controller.send()
+            runCurrent()
+            assertEquals(1, mac.written("codex.turn.send"))
+
+            // Only the person's decision settles it.
+            mac.controller.discardSend()
+            runCurrent()
+            assertNull(mac.send)
+            assertNull(mac.stored)
+            assertTrue(mac.state.canSend)
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun aFollowUpThoughtUndeliveredThatAppearsInHistoryIsNeverResent() = runTest {
+        val shown = """{"threadId":"$THREAD_A","entries":[${piece("u1", "user", "arrived late", extra = ""","op":"$OP1"""")}]}"""
+        val mac = CodexHarness(this)
+        var kept: CodexPendingSend? = null
+        try {
+            mac.connect()
+            mac.open()
+            mac.type("arrived late")
+            mac.link(false)
+            mac.link(true)
+            mac.answer("codex.turn.get", """{"error":"unknown_operation"}""")
+            mac.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[]}""")
+            assertEquals(CodexSendPhase.NOT_DELIVERED, mac.send?.phase)
+            assertTrue(mac.send?.canResend == true)
+
+            mac.controller.closeSession()
+            mac.controller.openSession(THREAD_A)
+            runCurrent()
+            mac.answer("codex.session.read", shown)
+            val send = assertNotNull(mac.send)
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, send.phase)
+            assertTrue(send.forgottenByMac)
+            assertFalse(send.canResend)
+            assertTrue(send.canDiscard)
+            val stored = assertNotNull(mac.stored)
+            kept = stored
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, stored.phase)
+            assertTrue(stored.delivered)
+            mac.controller.resend()
+            runCurrent()
+            assertEquals(1, mac.written("codex.turn.send"))
+        } finally {
+            mac.close()
+        }
+
+        // After a restart only the stored record knows what the history showed.
+        val restarted = CodexHarness(this, stored = assertNotNull(kept))
+        try {
+            restarted.connect()
+            assertTrue(restarted.send?.delivered == true)
+            assertFalse(restarted.send?.inHistory == true)
+            restarted.answer("codex.turn.get", """{"error":"unknown_operation"}""")
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, restarted.send?.phase)
+            assertTrue(restarted.send?.forgottenByMac == true)
+            assertFalse(restarted.send?.canResend == true)
+            assertEquals(kept, restarted.stored)
+            restarted.answer("codex.session.read", shown)
+            assertTrue(restarted.send?.inHistory == true)
+            restarted.controller.resend()
+            runCurrent()
+            assertEquals(0, restarted.written("codex.turn.send"))
+            restarted.expectIdle()
+        } finally {
+            restarted.close()
+        }
+    }
+
+    @Test
+    fun anAcknowledgedFollowUpTheMacLaterForgetsStaysOpenUntilAnOutcomeIsKnown() = runTest {
+        val mac = CodexHarness(this)
+        try {
+            mac.connect()
+            mac.open()
+            mac.type("question")
+            mac.answer("codex.turn.send", operation(OP1, "accepted", extra = ""","duplicate":false"""))
+            assertTrue(mac.stored?.delivered == true)
+            mac.link(false)
+            mac.link(true)
+            // An unknown operation is no outcome. It used to be shown as failed, which let new follow-ups start.
+            mac.answer("codex.turn.get", """{"error":"unknown_operation"}""")
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, mac.send?.phase)
+            assertTrue(mac.send?.forgottenByMac == true)
+            assertFalse(mac.send?.canEditAgain == true)
+            assertFalse(mac.send?.canResend == true)
+            mac.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[
+                ${piece("turn-u1:status", "status", "", extra = ""","status":"inProgress"""")},
+                ${piece("u1", "user", "question", extra = ""","op":"$OP1"""")}]}""")
+            assertTrue(mac.send?.inHistory == true)
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, mac.stored?.phase)
+            mac.controller.updateDraft("another")
+            assertFalse(mac.state.canSend)
+
+            // The Mac reporting a state again settles it the usual way.
+            mac.controller.checkDelivery()
+            runCurrent()
+            mac.answer("codex.turn.get", operation(OP1, "completed"))
+            assertEquals(CodexSendPhase.COMPLETED, mac.send?.phase)
+            mac.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[
+                ${piece("a1", "assistant", "answer")},
+                ${piece("u1", "user", "question", extra = ""","op":"$OP1"""")}]}""")
+            assertNull(mac.send)
+            assertNull(mac.stored)
+            assertTrue(mac.state.canSend)
+            assertEquals(1, mac.written("codex.turn.send"))
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun aResendWaitingOnStorageIsNotWrittenOnceTheHistoryShowsTheFirstCopy() = runTest {
+        val mac = CodexHarness(this)
+        val shown = """{"threadId":"$THREAD_A","entries":[${piece("u1", "user", "slow disk", extra = ""","op":"$OP1"""")}]}"""
+        try {
+            mac.connect()
+            mac.open()
+            mac.type("slow disk")
+            mac.link(false)
+            mac.link(true)
+            mac.answer("codex.turn.get", """{"error":"unknown_operation"}""")
+            mac.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[]}""")
+            mac.answer("codex.status", CodexHarness.READY)
+            mac.answer("codex.sessions.list", """{"sessions":[]}""")
+            assertTrue(mac.send?.canResend == true)
+
+            mac.holds += "save"
+            mac.controller.resend()
+            runCurrent()
+            assertEquals(1, mac.waiting("save"))
+            assertEquals(CodexSendPhase.SENDING, mac.send?.phase)
+            // While the record is being stored, the history shows the first copy arrived.
+            mac.controller.closeSession()
+            mac.controller.openSession(THREAD_A)
+            runCurrent()
+            mac.answer("codex.session.read", shown)
+            assertTrue(mac.send?.delivered == true)
+            mac.holds.clear()
+            mac.release("save")
+
+            assertEquals(1, mac.written("codex.turn.send"))
+            // The Mac is asked instead, and the record is never written to the connection again.
+            mac.answer("codex.turn.get", """{"error":"unknown_operation"}""")
+            assertTrue(mac.send?.forgottenByMac == true)
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, mac.stored?.phase)
+            assertTrue(mac.stored?.delivered == true)
+            mac.answer("codex.session.read", shown)
+            mac.controller.resend()
+            runCurrent()
+            assertEquals(1, mac.written("codex.turn.send"))
+            mac.expectIdle()
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun aSessionTheMacListsAsBusyTakesNoFollowUpWhileOtherSessionsDo() = runTest {
+        val mac = CodexHarness(this)
+        val busyA = """{"id":"$THREAD_A","title":"A","cwd":"~/a","updatedAt":2,"busy":true}"""
+        val idleA = busyA.replace("true", "false")
+        val idleB = """{"id":"$THREAD_B","title":"B","cwd":"~/b","updatedAt":1,"busy":false}"""
+        val busyB = idleB.replace("false", "true")
+        try {
+            mac.connect("$busyA,$idleB")
+            mac.open(THREAD_A)
+            mac.controller.updateDraft("wait for it")
+            assertEquals("wait for it", mac.state.draft)
+            assertTrue(mac.state.openThreadBusy)
+            assertFalse(mac.state.canSend)
+            mac.controller.send()
+            runCurrent()
+            assertEquals(0, mac.written("codex.turn.send"))
+
+            // Another session is not held up by it, and the Mac's own refusal still keeps the draft.
+            mac.open(THREAD_B)
+            assertFalse(mac.state.openThreadBusy)
+            mac.type("question for B")
+            assertEquals(1, mac.written("codex.turn.send"))
+            mac.answer("codex.turn.send", """{"error":"thread_busy"}""")
+            assertNull(mac.send)
+            assertEquals("thread_busy", mac.state.sendFailure)
+            assertEquals("question for B", mac.state.draft)
+
+            // A list read while the follow-up runs shows its session busy, so it is read again once it finishes.
+            mac.controller.send()
+            runCurrent()
+            mac.answer("codex.turn.send", operation(OP2, "accepted", extra = ""","duplicate":false"""))
+            mac.controller.refresh()
+            runCurrent()
+            mac.answer("codex.status", CodexHarness.READY)
+            mac.answer("codex.sessions.list", """{"sessions":[$busyA,$busyB]}""")
+            assertTrue(mac.state.openThreadBusy)
+            mac.event(OP2, "e1", 1, """"kind":"state","state":"completed"""")
+            mac.answer("codex.status", CodexHarness.READY)
+            mac.answer("codex.sessions.list", """{"sessions":[$busyA,$idleB]}""")
+            mac.answer("codex.session.read", """{"threadId":"$THREAD_B","entries":[
+                ${piece("u2", "user", "question for B", extra = ""","op":"$OP2"""")}]}""")
+            assertNull(mac.send)
+            assertFalse(mac.state.openThreadBusy)
+            mac.controller.updateDraft("next for B")
+            assertTrue(mac.state.canSend)
+
+            // Once the Mac lists the first session as idle, its kept draft can go.
+            mac.controller.refresh()
+            runCurrent()
+            mac.answer("codex.status", CodexHarness.READY)
+            mac.answer("codex.sessions.list", """{"sessions":[$idleA,$idleB]}""")
+            mac.open(THREAD_A)
+            assertEquals("wait for it", mac.state.draft)
+            assertTrue(mac.state.canSend)
+            mac.expectIdle()
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun anUnreadableRecordBlocksNewFollowUpsUntilItIsRemoved() = runTest {
+        val mac = CodexHarness(this)
+        mac.failLoad = true
+        try {
+            mac.connect()
+            mac.open()
+            assertTrue(mac.state.recordUnreadable)
+            assertFalse(mac.state.storageFailed)
+            mac.type("must wait")
+            assertFalse(mac.state.canSend)
+            assertEquals(0, mac.written("codex.turn.send"))
+            assertNull(mac.stored)
+
+            // A failed removal keeps the block and says so.
+            mac.failClear = true
+            mac.controller.discardUnreadableRecord()
+            runCurrent()
+            assertTrue(mac.state.storageFailed)
+            assertTrue(mac.state.recordUnreadable)
+            assertFalse(mac.state.recordDiscarding)
+            mac.failClear = false
+
+            // One tap holds everything until the store is read again. Repeated taps add nothing.
+            mac.holds += "clear"
+            mac.holds += "load"
+            mac.controller.discardUnreadableRecord()
+            mac.controller.discardUnreadableRecord()
+            runCurrent()
+            assertTrue(mac.state.recordDiscarding)
+            assertFalse(mac.state.storageFailed)
+            assertEquals(1, mac.waiting("clear"))
+            mac.release("clear")
+            assertEquals(1, mac.waiting("load"))
+            mac.controller.discardUnreadableRecord()
+            runCurrent()
+            assertEquals(0, mac.waiting("clear"))
+            assertTrue(mac.state.recordUnreadable)
+            assertTrue(mac.state.recordDiscarding)
+            assertFalse(mac.state.canSend)
+            // The store is still unreadable, so the block stays and removal can be tried again.
+            mac.release("load")
+            assertTrue(mac.state.recordUnreadable)
+            assertFalse(mac.state.recordDiscarding)
+            assertFalse(mac.state.canSend)
+
+            mac.holds.clear()
+            mac.failLoad = false
+            mac.controller.discardUnreadableRecord()
+            runCurrent()
+            assertFalse(mac.state.recordUnreadable)
+            assertFalse(mac.state.recordDiscarding)
+            assertEquals(listOf("clear", "load"), mac.journal.takeLast(2))
+            assertTrue(mac.state.canSend)
+            mac.controller.send()
+            runCurrent()
+            assertEquals(1, mac.written("codex.turn.send"))
+
+            // A late tap finds a readable record and leaves it alone.
+            mac.controller.discardUnreadableRecord()
+            runCurrent()
+            assertEquals(2, mac.written("clear"))
+            assertEquals(OP1, mac.stored?.operationId)
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun proofOfDeliveryTheStoreRefusedKeepsTheLockAndARestartChecksAgain() = runTest {
+        val shown = """{"threadId":"$THREAD_A","entries":[${piece("u1", "user", "lost proof", extra = ""","op":"$OP1"""")}]}"""
+        val unknown = """{"error":"unknown_operation"}"""
+        val mac = CodexHarness(this)
+        var disk: CodexPendingSend? = null
+        try {
+            mac.connect()
+            mac.open()
+            mac.type("lost proof")
+            mac.link(false)
+            mac.link(true)
+            mac.answer("codex.turn.get", unknown)
+            mac.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[]}""")
+            mac.answer("codex.status", CodexHarness.READY)
+            mac.answer("codex.sessions.list", """{"sessions":[]}""")
+            assertTrue(mac.state.canResendNow)
+
+            // The history then shows it arrived, but the store refuses to record that.
+            mac.failSaves = true
+            mac.controller.closeSession()
+            mac.controller.openSession(THREAD_A)
+            runCurrent()
+            mac.answer("codex.session.read", shown)
+            assertTrue(mac.state.storageFailed)
+            disk = assertNotNull(mac.stored)
+            assertEquals(CodexSendPhase.NOT_DELIVERED, disk.phase)
+            assertFalse(disk.delivered)
+            // In this run the proof stays in memory and keeps everything locked.
+            assertTrue(mac.send?.forgottenByMac == true)
+            assertFalse(mac.state.canResendNow)
+            mac.controller.updateDraft("next")
+            assertFalse(mac.state.canSend)
+            mac.controller.resend()
+            runCurrent()
+            assertEquals(1, mac.written("codex.turn.send"))
+
+            // It is written again when the connection returns.
+            mac.failSaves = false
+            mac.link(false)
+            mac.link(true)
+            assertEquals(CodexPendingSend(OP1, THREAD_A, "lost proof", mac.now, CodexSendPhase.DELIVERY_UNKNOWN, delivered = true), mac.stored)
+            assertFalse(mac.state.storageFailed)
+        } finally {
+            mac.close()
+        }
+
+        // A restart that finds the old record checks it again before it can go out.
+        val restarted = CodexHarness(this, stored = assertNotNull(disk))
+        try {
+            restarted.controller.start()
+            runCurrent()
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, restarted.send?.phase)
+            assertFalse(restarted.send?.canResend == true)
+            assertFalse(restarted.send?.canDiscard == true)
+            restarted.controller.checkDelivery()
+            runCurrent()
+            assertTrue(restarted.send?.checkFailed == true)
+            restarted.expectIdle()
+
+            // A lost reply keeps it locked.
+            restarted.link(true)
+            restarted.answer("codex.turn.get", null)
+            restarted.answer("codex.status", CodexHarness.READY)
+            restarted.answer("codex.sessions.list", """{"sessions":[]}""")
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, restarted.send?.phase)
+            assertTrue(restarted.send?.checkFailed == true)
+
+            // So does an unknown operation whose session cannot be read, or not to its start.
+            restarted.controller.checkDelivery()
+            runCurrent()
+            restarted.answer("codex.turn.get", unknown)
+            restarted.answer("codex.session.read", """{"error":"agent_timeout"}""")
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, restarted.send?.phase)
+            assertTrue(restarted.send?.checkFailed == true)
+            assertTrue(restarted.send?.canDiscard == true)
+            restarted.controller.checkDelivery()
+            runCurrent()
+            restarted.answer("codex.turn.get", unknown)
+            repeat(40) {
+                restarted.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[${piece("a$it", "assistant", "page $it")}],"nextCursor":"c$it"}""")
+            }
+            restarted.expectIdle()
+            assertEquals(CodexSendPhase.DELIVERY_UNKNOWN, restarted.send?.phase)
+            assertTrue(restarted.send?.checkFailed == true)
+            assertFalse(restarted.state.canResendNow)
+            restarted.controller.resend()
+            runCurrent()
+
+            // The session shows it arrived, so it can never go out again.
+            restarted.controller.checkDelivery()
+            runCurrent()
+            restarted.answer("codex.turn.get", unknown)
+            restarted.answer("codex.session.read", shown)
+            assertTrue(restarted.send?.forgottenByMac == true)
+            assertFalse(restarted.send?.checkFailed == true)
+            assertTrue(restarted.stored?.delivered == true)
+            assertEquals(0, restarted.written("codex.turn.send"))
+            restarted.expectIdle()
+        } finally {
+            restarted.close()
+        }
+    }
+
+    @Test
+    fun anUndeliveredFollowUpIsNotResentWhileTheMacListsItsSessionAsBusy() = runTest {
+        val mac = CodexHarness(this)
+        val busyA = """{"id":"$THREAD_A","title":"A","cwd":"~/a","updatedAt":2,"busy":true}"""
+        val idleA = busyA.replace("true", "false")
+        val idleB = """{"id":"$THREAD_B","title":"B","cwd":"~/b","updatedAt":1,"busy":false}"""
+        val busyB = idleB.replace("false", "true")
+        try {
+            mac.connect("$idleA,$idleB")
+            mac.open(THREAD_A)
+            mac.type("busy later")
+            mac.link(false)
+            mac.link(true)
+            mac.answer("codex.turn.get", """{"error":"unknown_operation"}""")
+            mac.answer("codex.session.read", """{"threadId":"$THREAD_A","entries":[]}""")
+            mac.answer("codex.status", CodexHarness.READY)
+            mac.answer("codex.sessions.list", """{"sessions":[$busyA,$idleB]}""")
+            assertEquals(CodexSendPhase.NOT_DELIVERED, mac.send?.phase)
+            assertTrue(mac.send?.canResend == true)
+            assertTrue(mac.state.resendThreadBusy)
+            assertFalse(mac.state.canResendNow)
+            mac.controller.resend()
+            runCurrent()
+            assertEquals(1, mac.written("codex.turn.send"))
+
+            // Its own session counts, not the open one.
+            mac.open(THREAD_B)
+            assertFalse(mac.state.openThreadBusy)
+            assertTrue(mac.state.resendThreadBusy)
+            mac.controller.resend()
+            runCurrent()
+            assertEquals(1, mac.written("codex.turn.send"))
+            mac.controller.refresh()
+            runCurrent()
+            mac.answer("codex.status", CodexHarness.READY)
+            mac.answer("codex.sessions.list", """{"sessions":[$idleA,$busyB]}""")
+            assertTrue(mac.state.openThreadBusy)
+            assertFalse(mac.state.resendThreadBusy)
+            assertTrue(mac.state.canResendNow)
+            mac.controller.resend()
+            runCurrent()
+            assertEquals(2, mac.written("codex.turn.send"))
+            val resent = mac.answer("codex.turn.send", operation(OP1, "accepted", extra = ""","duplicate":false"""))
+            assertEquals("""{"operationId":"$OP1","threadId":"$THREAD_A","text":"busy later"}""", resent.fields)
         } finally {
             mac.close()
         }

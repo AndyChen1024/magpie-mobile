@@ -58,6 +58,11 @@ class UsageProtocolTest {
         assertNull(parsePage(UsageFixtures.page(1, 2, original), 0))
         assertNull(parsePage(UsageFixtures.page(0, 1, """{"model":"missing-time"}"""), 0))
         assertNull(assertNotNull(parsePage(UsageFixtures.page(1, 1), 50)).nextOffset)
+        // An empty page before the total is not an end.
+        assertNull(parsePage(UsageFixtures.page(0, 2), 0))
+        assertNull(parsePage(UsageFixtures.page(1, 2), 1))
+        assertNull(parsePage("""{"offset":0,"rows":[]}""", 0))
+        assertNull(assertNotNull(parsePage(UsageFixtures.page(0, 0), 0)).nextOffset)
     }
 
     @Test

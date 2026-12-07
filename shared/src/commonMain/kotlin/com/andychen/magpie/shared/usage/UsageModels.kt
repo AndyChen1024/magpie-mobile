@@ -82,7 +82,13 @@ internal fun usageTokenSum(input: Long?, output: Long?): Long? =
 data class SummaryState(
     val phase: UsagePhase = UsagePhase.IDLE,
     val value: UsageSummary? = null,
-    val failure: UsageFailure? = null
+    val failure: UsageFailure? = null,
+    /**
+     * When this phone last accepted a READY or EMPTY overview for the current
+     * source and period, in local epoch milliseconds. Kept while a later read
+     * loads or fails, cleared when the source, binding or period changes.
+     */
+    val readAtMs: Long? = null
 )
 
 data class RequestsState(
@@ -92,7 +98,9 @@ data class RequestsState(
     val nextOffset: Long? = null,
     val loadingMore: Boolean = false,
     val failure: UsageFailure? = null,
-    val moreFailure: UsageFailure? = null
+    val moreFailure: UsageFailure? = null,
+    /** When this phone last accepted a page of requests. See [SummaryState.readAtMs]. */
+    val readAtMs: Long? = null
 )
 
 data class UsageState(

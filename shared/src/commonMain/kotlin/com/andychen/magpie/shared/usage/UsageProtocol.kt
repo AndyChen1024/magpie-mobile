@@ -97,7 +97,10 @@ internal fun parsePage(body: String, requestedOffset: Long): LedgerPage? {
     val offset = root.count("offset") ?: return null
     val total = root.count("total") ?: return null
     val rows = root["rows"] as? JsonArray ?: return null
+    // An empty page short of the total moves nothing forward, so it is no answer.
+    // An empty page at the total is the end, also after the ledger shrank.
     if (offset > total || rows.size > USAGE_PAGE_SIZE || rows.size > total - offset ||
+        rows.isEmpty() && offset < total ||
         offset != requestedOffset && !(rows.isEmpty() && offset == total && offset < requestedOffset)
     ) return null
     return LedgerPage(rows.map { parseRow(it) ?: return null }, offset, total)

@@ -24,7 +24,7 @@
 | 请求 | 客户端读取的语义 |
 | --- | --- |
 | `GET /v1/magpie/usage?period=7d` | 概览字段位于 JSON 顶层。`calls`、`errors` 是主机汇总，token 总数按 `input + output`。费用 `cost` 单位为美元，`unpriced > 0` 时注明有请求缺少价格。零费用和未知费用分别呈现。 |
-| `GET /v1/magpie/usage/requests?period=7d&offset=0&limit=50` | `rows` 是该页，`offset` 是服务端返回的起点，`total` 是匹配的记录数。下一页从 `offset + rows.count` 开始，到达总数或遇到空页时停止。手动刷新从第一页替换。行时间字段为 `t`，优先显示 `agentName`，可回退到 `agent`；展示 `model`。缺少有效 HTTP 状态的记录显示“未提供”。单条记录只有 `priced=true` 才展示其 `cost`。 |
+| `GET /v1/magpie/usage/requests?period=7d&offset=0&limit=50` | `rows` 是该页，`offset` 是服务端返回的起点，`total` 是匹配的记录数。下一页从 `offset + rows.count` 开始，到达总数时停止。`offset` 未到 `total` 却返回空页属于无进展的数据错误：首页显示错误，翻页保留已加载行并就地重试，不更新「最近成功读取」时间。手动刷新从第一页替换。行时间字段为 `t`，优先显示 `agentName`，可回退到 `agent`；展示 `model`。缺少有效 HTTP 状态的记录显示“未提供”。单条记录只有 `priced=true` 才展示其 `cost`。 |
 | 汇总返回 `403` 且 `error.code=gateway_key_held` | 概览提示“此密钥只能查看自己的请求”，允许打开请求页，由服务端限定该密钥的记录。其他 `403` 说明访问被拒，`401` 提示检查密钥，TLS 错误、网络错误和无法解析的响应分别给出对应提示。 |
 
 汇总和明细各自保留加载、成功、空、拒绝和失败状态。解析必需字段失败时显示数据错误。发现新字段可继续读取已知字段。分页失败时保留已加载行，对同一次加载操作只追加一次。数据源正在变化时，offset 分页可能移动，用户可刷新重读。[汇总字段与计价](https://github.com/yetone/magpie/blob/426a707a19ff7f481989f03c49519bf4dba1e593/internal/usage/usage.go#L561) · [分页结构](https://github.com/yetone/magpie/blob/426a707a19ff7f481989f03c49519bf4dba1e593/internal/usageapi/usageapi.go#L275) · [上游授权测试](https://github.com/yetone/magpie/blob/426a707a19ff7f481989f03c49519bf4dba1e593/internal/gateway/usage_api_test.go#L93)

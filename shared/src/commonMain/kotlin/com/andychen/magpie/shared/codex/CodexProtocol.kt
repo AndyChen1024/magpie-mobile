@@ -205,6 +205,8 @@ fun CodexPendingSend.encode(): String = buildJsonObject {
     put("text", text)
     put("createdAtMs", createdAtMs)
     put("phase", phase.name)
+    // Earlier readers of version 1 ignore the added field.
+    put("delivered", delivered)
 }.toString()
 
 /** Returns null for a record this version cannot read. */
@@ -212,11 +214,14 @@ fun decodeCodexPendingSend(stored: String): CodexPendingSend? {
     val record = parseCodexObject(stored) ?: return null
     if (record.long("v") != 1L) return null
     val phase = CodexSendPhase.entries.firstOrNull { it.name == record.text("phase") } ?: return null
+    // Records written before delivery was stored have no flag. A malformed one is not guessed at.
+    val delivered = if ("delivered" in record) record.flag("delivered") ?: return null else false
     return CodexPendingSend(
         operationId = record.text("operationId") ?: return null,
         threadId = record.text("threadId") ?: return null,
         text = record.text("text") ?: return null,
         createdAtMs = record.long("createdAtMs") ?: return null,
-        phase = phase
+        phase = phase,
+        delivered = delivered
     )
 }

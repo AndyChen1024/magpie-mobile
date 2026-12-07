@@ -25,9 +25,28 @@ internal class CodexHarness(
     /** Every request written and every record saved, in the order they happened. */
     val journal = ArrayList<String>()
     var failSaves = false
+    var failLoad = false
+    var failClear = false
+    /** Store calls named here, "load", "save" or "clear", wait for [release]. */
+    val holds = HashSet<String>()
+    private val held = ArrayDeque<Pair<String, Continuation<Unit>>>()
     private var listener: CodexLinkListener? = null
     private var available = false
     private var nextId = 0
+
+    private suspend fun gate(kind: String) {
+        if (kind in holds) suspendCoroutine { held.addLast(kind to it) }
+    }
+
+    fun waiting(kind: String): Int = held.count { it.first == kind }
+
+    /** Lets the oldest held store call of [kind] go on. */
+    fun release(kind: String) {
+        val entry = held.firstOrNull { it.first == kind } ?: error("No $kind is waiting: ${held.map { it.first }}")
+        held.remove(entry)
+        entry.second.resume(Unit)
+        scope.runCurrent()
+    }
 
     val controller = CodexController(
         link = object : CodexLink {
@@ -44,15 +63,22 @@ internal class CodexHarness(
             }
         },
         store = object : CodexPendingStore {
-            override suspend fun load(): CodexPendingSend? = stored
+            override suspend fun load(): CodexPendingSend? {
+                gate("load")
+                journal += "load"
+                return if (failLoad) error("unreadable record") else stored
+            }
 
             override suspend fun save(pending: CodexPendingSend) {
+                gate("save")
                 if (failSaves) error("disk full")
                 stored = pending
                 journal += "save:${pending.phase}"
             }
 
             override suspend fun clear() {
+                gate("clear")
+                if (failClear) error("read-only")
                 stored = null
                 journal += "clear"
             }
@@ -116,6 +142,7 @@ internal class CodexHarness(
     fun close() {
         controller.close()
         while (calls.isNotEmpty()) calls.removeFirst().result.resume(null)
+        while (held.isNotEmpty()) held.removeFirst().second.resume(Unit)
         scope.runCurrent()
     }
 

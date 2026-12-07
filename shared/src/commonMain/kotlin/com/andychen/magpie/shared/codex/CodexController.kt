@@ -43,7 +43,8 @@ class CodexController internal constructor(
     /** Where this phone is in the Mac's event sequence for the tracked operation. */
     private class Position(var epoch: JsonPrimitive? = null, var lastSeq: Long = 0, var resyncing: Boolean = false)
 
-    private enum class Scan { FOUND, MISSING, FAILED }
+    /** MISSING stopped at a page limit. ABSENT read the session to its start without finding it. */
+    private enum class Scan { FOUND, MISSING, ABSENT, FAILED }
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val states = MutableStateFlow(CodexState())
@@ -60,6 +61,8 @@ class CodexController internal constructor(
     private var listRevision = 0L
     private var historyRevision = 0L
     private var reconciliation: Job? = null
+    /** The last record change the store refused. It is written again when the connection returns or a check starts. */
+    private var unsaved = false
 
     fun observe(observer: CodexObserver): CodexObservation = CodexObservation(scope.launch {
         states.collect { observer.onState(it) }
@@ -78,7 +81,14 @@ class CodexController internal constructor(
                 } catch (_: Exception) {
                     false
                 }
-                if (done != null) done.complete(saved) else if (!saved) states.value = state.copy(storageFailed = true)
+                // Every write holds the whole record, so a later success also stores what an earlier failure lost.
+                val recovered = saved && unsaved
+                if (saved) unsaved = false else if (done == null) unsaved = true
+                when {
+                    done != null -> done.complete(saved)
+                    !saved -> states.value = state.copy(storageFailed = true)
+                    recovered -> states.value = state.copy(storageFailed = false)
+                }
             }
         }
         scope.launch {
@@ -183,12 +193,12 @@ class CodexController internal constructor(
         }
     }
 
-    /** Sends the undelivered follow-up again under its original id, on request only. */
+    /** Sends the undelivered follow-up again under its original id, on request only. See [CodexState.canResendNow]. */
     fun resend() {
         scope.launch {
             val record = pending ?: return@launch
-            if (record.phase != CodexSendPhase.NOT_DELIVERED || sendInFlight || expire()) return@launch
-            if (!state.linked || state.availability != CodexAvailability.READY) return@launch
+            if (record.phase != CodexSendPhase.NOT_DELIVERED || record.delivered || sendInFlight || expire()) return@launch
+            if (!state.canResendNow) return@launch
             transmit(record.copy(phase = CodexSendPhase.SENDING), fromDraft = false)
         }
     }
@@ -198,7 +208,10 @@ class CodexController internal constructor(
         scope.launch { check() }
     }
 
-    /** Drops a follow-up that is known not to be running. */
+    /**
+     * Drops a follow-up that is settled, never reached the Mac, expired, or
+     * reached a Mac that no longer has its record. Nothing is sent.
+     */
     fun discardSend() {
         scope.launch {
             if (state.send?.canDiscard != true) return@launch
@@ -222,27 +235,63 @@ class CodexController internal constructor(
         }
     }
 
+    /**
+     * Removes a stored record that could not be read or attributed, after the
+     * person checked the Mac. Then reads the store again. Sending stays blocked
+     * until that read succeeds.
+     */
+    fun discardUnreadableRecord() {
+        scope.launch {
+            if (!state.recordUnreadable || state.recordDiscarding || pending != null) return@launch
+            states.value = state.copy(recordDiscarding = true, storageFailed = false)
+            // The clear waits behind earlier writes. Nothing else writes while the record is
+            // unreadable and no follow-up is open, so the read below sees what the clear left.
+            val cleared = CompletableDeferred<Boolean>()
+            writes.send(Write(null, cleared))
+            if (!cleared.await()) {
+                states.value = state.copy(recordDiscarding = false, storageFailed = true)
+                return@launch
+            }
+            val readable = restore()
+            states.value = state.copy(recordDiscarding = false)
+            if (readable && state.linked && state.send != null) check()
+        }
+    }
+
     fun close() {
         attachment?.detach()
         scope.cancel()
     }
 
-    private suspend fun restore() {
+    /** Reads the stored follow-up. Returns false when the store could not be read. */
+    private suspend fun restore(): Boolean {
         val saved = try {
             store.load()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            states.value = state.copy(storageFailed = true)
-            null
-        } ?: return
-        // The app stopped before a reply arrived, so the outcome is open.
-        val phase = if (saved.phase == CodexSendPhase.SENDING) CodexSendPhase.DELIVERY_UNKNOWN else saved.phase
-        pending = saved.copy(phase = phase)
+            states.value = state.copy(recordUnreadable = true)
+            return false
+        }
+        states.value = state.copy(recordUnreadable = false)
+        if (saved == null) return true
+        // The app stopped before a reply arrived, so the outcome is open. An undelivered one is
+        // checked again too, because the proof that it did arrive may not have reached the store.
+        val phase = when (saved.phase) {
+            CodexSendPhase.SENDING, CodexSendPhase.NOT_DELIVERED -> CodexSendPhase.DELIVERY_UNKNOWN
+            else -> saved.phase
+        }
+        // A record stored before delivery was recorded shows it by a phase the Mac reported.
+        val delivered = saved.delivered || rank(phase) > 0
+        val record = saved.copy(phase = phase, delivered = delivered)
+        pending = record
         position = Position()
-        states.value = state.copy(send = CodexSendState(saved.operationId, saved.threadId, saved.text, phase))
-        if (phase != saved.phase) writes.trySend(Write(pending, null))
+        states.value = state.copy(
+            send = CodexSendState(saved.operationId, saved.threadId, saved.text, phase, delivered = delivered)
+        )
+        if (record != saved) writes.trySend(Write(record, null))
         expire()
+        return true
     }
 
     /** Marks an open follow-up older than the host's guarantee as expired. */
@@ -258,6 +307,7 @@ class CodexController internal constructor(
         val wasLinked = state.linked
         states.value = state.copy(linked = available)
         if (!available || wasLinked) return
+        retrySave()
         scope.launch { loadStatus() }
         scope.launch { check() }
         val history = state.history
@@ -331,11 +381,13 @@ class CodexController internal constructor(
 
     /**
      * Reads history pages, newest first. With [scanFor] it keeps paging until
-     * that operation's message appears. A page the Mac can no longer continue
-     * restarts the history from the top once.
+     * that operation's message appears, the session's start, or [scanTurns]
+     * turns. A page the Mac can no longer continue restarts the history from
+     * the top once.
      */
     private suspend fun readHistory(
-        threadId: String, revision: Long, cursor: String?, loaded: List<CodexPiece>, scanFor: String?, publish: Boolean
+        threadId: String, revision: Long, cursor: String?, loaded: List<CodexPiece>, scanFor: String?, publish: Boolean,
+        scanTurns: Int = SCAN_TURNS
     ): Scan {
         var next = cursor
         var all = loaded
@@ -368,35 +420,35 @@ class CodexController internal constructor(
             next = page.nextCursor
             pages++
             val found = scanFor != null && all.any { it.operationId == scanFor }
+            val shown = state.send?.let { send -> send.threadId == threadId && all.any { it.operationId == send.operationId } }
+            // The history proves delivery, not an outcome. Only a known outcome lets it replace the follow-up.
+            if (shown == true) markDelivered(inHistory = true)
             if (publish) {
                 pieces = all
                 val entries = assembleCodexHistory(all)
                 val send = state.send
-                val delivered = send != null && send.threadId == threadId && all.any { it.operationId == send.operationId }
+                val settled = shown == true && send != null && send.phase.terminal
+                if (settled) forget()
                 states.value = state.copy(
                     history = CodexHistoryState(
                         threadId = threadId,
                         phase = if (entries.isEmpty() && next == null) CodexPhase.EMPTY else CodexPhase.READY,
                         entries = entries, nextCursor = next
                     ),
-                    send = when {
-                        send == null || !delivered -> send
-                        // The history now shows a finished follow-up, so it is the record.
-                        send.phase.terminal -> {
-                            forget()
-                            null
-                        }
-                        else -> send.copy(inHistory = true)
-                    }
+                    send = if (settled) null else send
                 )
             }
             if (found) return Scan.FOUND
             val wanted = when {
                 next == null -> false
-                scanFor != null -> pages < SCAN_PAGES && all.mapTo(HashSet()) { it.turn }.size <= SCAN_TURNS
+                scanFor != null -> pages < SCAN_PAGES && all.mapTo(HashSet()) { it.turn }.size <= scanTurns
                 else -> all.isEmpty() && pages < EMPTY_PAGES
             }
-            if (!wanted) return if (scanFor == null) Scan.FOUND else Scan.MISSING
+            if (!wanted) return when {
+                scanFor == null -> Scan.FOUND
+                next == null -> Scan.ABSENT
+                else -> Scan.MISSING
+            }
         }
     }
 
@@ -407,18 +459,35 @@ class CodexController internal constructor(
         pending = record
         position = Position()
         states.value = state.copy(
-            send = CodexSendState(record.operationId, record.threadId, record.text, CodexSendPhase.SENDING),
+            send = CodexSendState(
+                record.operationId, record.threadId, record.text, CodexSendPhase.SENDING, delivered = record.delivered
+            ),
             sendFailure = null, storageFailed = false
         )
         // The record is on disk before the request can reach the connection.
         val stored = CompletableDeferred<Boolean>()
         writes.send(Write(record, stored))
-        if (!stored.await()) {
+        val saved = stored.await()
+        // Proof of delivery may have arrived while the record was being stored.
+        val proof = state.send?.takeIf { pending?.delivered == true && !record.delivered }
+        if (!saved) {
             sendInFlight = false
             pending = previous
             states.value = state.copy(
-                send = previous?.let { CodexSendState(it.operationId, it.threadId, it.text, it.phase) }, storageFailed = true
+                send = previous?.let { CodexSendState(it.operationId, it.threadId, it.text, it.phase, delivered = it.delivered) },
+                storageFailed = true
             )
+            if (proof != null && previous?.operationId == record.operationId) markDelivered(proof.inHistory)
+            return
+        }
+        if (pending != record) {
+            // Something changed the record while it was stored, so it is not written as it was.
+            // The Mac is asked what it has instead.
+            sendInFlight = false
+            if (pending?.phase == CodexSendPhase.SENDING) {
+                setPhase(CodexSendPhase.DELIVERY_UNKNOWN)
+                if (state.linked) check()
+            }
             return
         }
         val reply = parseCodexObject(link.request("codex.turn.send", codexSendFields(record)))
@@ -427,6 +496,12 @@ class CodexController internal constructor(
         val refusal = reply?.failure()
         val operation = reply?.takeIf { refusal == null }?.let(::parseCodexOperation)
         when {
+            refusal != null && pending?.delivered == true -> {
+                // The Mac has no record of this id, yet an earlier copy reached it. Nothing is sent again.
+                val known = availabilityFor(refusal).takeIf { refusal == "codex_disabled" || refusal == "device_not_authorized" }
+                states.value = state.copy(availability = known ?: state.availability)
+                setPhase(CodexSendPhase.DELIVERY_UNKNOWN, UNKNOWN_OPERATION)
+            }
             refusal != null -> {
                 // The Mac answered without recording the operation, so nothing ran.
                 forget()
@@ -448,6 +523,7 @@ class CodexController internal constructor(
     }
 
     private suspend fun check() {
+        retrySave()
         val send = state.send ?: return
         if (pending == null || send.checking || sendInFlight || expire()) return
         if (send.phase == CodexSendPhase.NOT_DELIVERED || send.phase == CodexSendPhase.EXPIRED) return
@@ -465,15 +541,38 @@ class CodexController internal constructor(
         val operation = reply?.takeIf { failure == null }?.let(::parseCodexOperation)
         when {
             operation != null -> adopt(operation)
-            failure == "unknown_operation" && current.phase == CodexSendPhase.DELIVERY_UNKNOWN -> {
+            failure == UNKNOWN_OPERATION && current.phase.terminal -> {
+                // The outcome is already known. The session history settles the record.
                 states.value = state.copy(send = current.copy(checking = false))
-                setPhase(CodexSendPhase.NOT_DELIVERED)
-            }
-            failure == "unknown_operation" -> {
-                // The Mac acknowledged this once. Sending the same id again could run it twice.
-                states.value = state.copy(send = current.copy(checking = false))
-                setPhase(CodexSendPhase.FAILED, failure)
                 reconcile()
+            }
+            failure == UNKNOWN_OPERATION && (current.delivered || current.inHistory) -> {
+                // It reached the Mac, which no longer has its record, so the outcome is unknown.
+                // Sending the same id again could run it twice. It stays open until the person
+                // discards it or the Mac reports a state again.
+                states.value = state.copy(send = current.copy(checking = false))
+                setPhase(CodexSendPhase.DELIVERY_UNKNOWN, UNKNOWN_OPERATION)
+                reconcile()
+            }
+            failure == UNKNOWN_OPERATION && current.phase == CodexSendPhase.DELIVERY_UNKNOWN -> {
+                // The Mac's ledger can be lost while the session keeps the message. Only a read
+                // of the whole session that does not show it either allows sending it again.
+                states.value = state.copy(send = current.copy(error = UNKNOWN_OPERATION))
+                val open = state.history.threadId == current.threadId
+                val revision = if (open) ++historyRevision else historyRevision
+                val scan = readHistory(
+                    current.threadId, revision, cursor = null, loaded = emptyList(), scanFor = current.operationId,
+                    publish = open, scanTurns = Int.MAX_VALUE
+                )
+                val after = state.send ?: return
+                if (after.operationId != current.operationId) return
+                if (scan == Scan.ABSENT && after.phase == CodexSendPhase.DELIVERY_UNKNOWN && !after.delivered) {
+                    states.value = state.copy(send = after.copy(checking = false))
+                    setPhase(CodexSendPhase.NOT_DELIVERED)
+                } else {
+                    // Shown in the session, read only in part, or not read: it stays locked.
+                    states.value = state.copy(send = after.copy(checking = false, checkFailed = scan != Scan.FOUND))
+                }
             }
             else -> {
                 position.resyncing = false
@@ -486,6 +585,7 @@ class CodexController internal constructor(
     }
 
     private fun adopt(operation: CodexOperationReply) {
+        markDelivered()
         val current = state.send ?: return
         var cleared = current
         if (position.epoch != null && position.epoch != operation.epoch) {
@@ -525,8 +625,11 @@ class CodexController internal constructor(
 
     private fun onEvent(body: String) {
         val event = parseCodexEvent(body) ?: return
+        val tracked = state.send ?: return
+        if (event.operationId != tracked.operationId || tracked.phase == CodexSendPhase.EXPIRED) return
+        // The Mac only sends this device events for operations it accepted.
+        markDelivered()
         val current = state.send ?: return
-        if (event.operationId != current.operationId || current.phase == CodexSendPhase.EXPIRED) return
         var send = current
         if (position.epoch != event.epoch) {
             if (position.epoch != null) send = send.copy(streamed = emptyList(), notices = emptyList())
@@ -601,10 +704,37 @@ class CodexController internal constructor(
         val record = pending ?: return
         val send = state.send ?: return
         states.value = state.copy(send = send.copy(phase = phase, error = error))
-        if (record.phase != phase) {
-            pending = record.copy(phase = phase)
+        if (record.phase == phase) return
+        pending = record.copy(phase = phase)
+        writes.trySend(Write(pending, null))
+        // A list read while the follow-up ran still shows its session busy.
+        if (phase.terminal && state.sessions.sessions.any { it.id == send.threadId && it.busy }) {
+            scope.launch { loadStatus() }
+        }
+    }
+
+    /**
+     * Stores proof that the Mac got the open follow-up, so it is never sent
+     * again under its id. One the phone had concluded never arrived becomes one
+     * whose outcome the Mac can no longer tell.
+     */
+    private fun markDelivered(inHistory: Boolean = false) {
+        val send = state.send ?: return
+        var next = send.copy(delivered = true, inHistory = send.inHistory || inHistory)
+        // NOT_DELIVERED only follows the Mac answering that it has no record of the id.
+        if (send.phase == CodexSendPhase.NOT_DELIVERED) {
+            next = next.copy(phase = CodexSendPhase.DELIVERY_UNKNOWN, error = UNKNOWN_OPERATION)
+        }
+        if (next != send) states.value = state.copy(send = next)
+        val record = pending?.takeIf { it.operationId == send.operationId } ?: return
+        if (!record.delivered || record.phase != next.phase) {
+            pending = record.copy(phase = next.phase, delivered = true)
             writes.trySend(Write(pending, null))
         }
+    }
+
+    private fun retrySave() {
+        if (unsaved) writes.trySend(Write(pending, null))
     }
 
     private fun forget() {

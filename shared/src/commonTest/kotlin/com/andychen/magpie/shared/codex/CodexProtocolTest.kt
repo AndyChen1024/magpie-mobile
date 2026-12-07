@@ -15,6 +15,15 @@ class CodexProtocolTest {
     }
 
     @Test
+    fun proofOfDeliveryIsStoredAndOlderRecordsReadWithoutIt() {
+        val delivered = CodexPendingSend("operation-000001", THREAD_A, "text", 1_795_682_862_000, CodexSendPhase.DELIVERY_UNKNOWN, delivered = true)
+        assertEquals(delivered, decodeCodexPendingSend(delivered.encode()))
+        val older = """{"v":1,"operationId":"operation-000001","threadId":"$THREAD_A","text":"text","createdAtMs":1795682862000,"phase":"DELIVERY_UNKNOWN"}"""
+        assertEquals(delivered.copy(delivered = false), decodeCodexPendingSend(older))
+        assertNull(decodeCodexPendingSend(delivered.encode().replace("\"delivered\":true", "\"delivered\":\"yes\"")))
+    }
+
+    @Test
     fun anOperationReplyWithAnOutcomeIsNotARefusal() {
         val outcome = parseCodexObject("""{"operationId":"o","state":"failed","error":"not_delivered","lastSeq":2,"epoch":7,"replay":"unavailable"}""")!!
         assertNull(outcome.failure())
